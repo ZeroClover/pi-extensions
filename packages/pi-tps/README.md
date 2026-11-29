@@ -179,7 +179,8 @@ All durations use a monotonic clock (`performance.now`).
 - **Run:** starts at the first `agent_start` after the previous run settled and ends at `agent_settled`. Runs in which no request was measured (for example only errors) are not recorded.
 - **Request scope:** measured from `before_provider_request` during an active agent turn to that turn's assistant `message_end`. Cache warming, compaction, and branch summaries run outside turns and are ignored, as are model calls made by tools after `message_end`. A repeat `before_provider_request` before streaming starts is treated as a retry and restarts the measurement; one arriving after deltas have started is ignored.
 - **Model identity:** starts under the selected model and switches to the model named in `message_start` (the physical model behind a virtual one), which then governs calibration, averages, and colour overrides. The record stores the serving model and, when different, the selected model as `requested`.
-- **TTFT:** request start to the first non-empty text, thinking, or tool-call delta, or to `thinking_start` when that first delta is thinking and `thinking_start` arrived earlier. An empty thinking block does not end TTFT. Time to first visible text/tool call (`ttftTextMs`) and time to response headers (`headersMs`) are also recorded.
+- **TTFT:** request start to the first non-empty text, thinking, or tool-call delta, or to `thinking_start` when that first delta is thinking and `thinking_start` arrived earlier. An empty thinking block does not end TTFT. Time to first visible text/tool call (`ttftTextMs`) is also recorded.
+- **Response headers:** `headersMs` measures from request start to the first HTTP success (2xx) or protocol switch (101) the provider reports. If an attempt is rate-limited and an internal retry succeeds, the time includes the retry delay. The field is absent when the transport does not report qualifying headers.
 - **Thinking phases:** open at `thinking_start` (or at a thinking delta when no start event came first) and close at `thinking_end`, at the next non-thinking event (`text_start`, `toolcall_start`, output delta), or at request end. *Thinking time* is the summed wall time of all thinking phases, silences included. Each record marks `thinking` as `none`, `hidden` (phases without deltas), or `streamed`.
 - **Output span and stalls:** the *output span* is the sum of intervals between consecutive output deltas (text and tool-call arguments) within one phase, excluding stalls. A gap of 500 ms or more between consecutive output deltas is a stall (consecutive stalled gaps form one stall event). The wait before the first delta (TTFT), gaps inside a thinking phase, and gaps across phase changes are neither part of the output span nor stalls.
 - **Thinking tokens:** `usage.reasoning` when positive (capped at `usage.output`), or the calibrated thinking estimate when thinking was streamed. A reported `0` next to streamed thinking means "no breakdown" rather than "no reasoning" (OpenAI-compatible backends like Ollama and llama.cpp always report `0`). Visible output is `outputTokens` minus `thinkingTokens`.
@@ -212,13 +213,13 @@ All durations use a monotonic clock (`performance.now`).
 
 ### Thinking by backend
 
-How much of the thinking phase pi-tps can time depends on what Pi's provider adapter exposes (Pi 1.6):
+How much of the thinking phase pi-tps can time depends on what Pi's provider adapter exposes (Pi 1.7):
 
 | Backend | Start of a thinking block | Hidden reasoning | `usage.reasoning` |
 |---|---|---|---|
 | Anthropic (and OpenRouter's `~anthropic/claude-*-latest` aliases) | real (`content_block_start` of a `thinking` or `redacted_thinking` block) | timed | only when the response carries `thinking_tokens`, else absent |
 | OpenAI Responses (and Azure, Codex) | real (reasoning item added), also when no summary is requested | timed | always, `0` when not reported |
-| OpenAI Completions (Ollama, llama.cpp, vLLM, most proxies) | synthesised at the first thinking chunk | not visible | always, `0` when not reported (Ollama and llama.cpp never report it) |
+| OpenAI Completions (Ollama, llama.cpp, vLLM, GitHub Copilot, most proxies) | synthesised at the first reasoning text or metadata chunk | timed from the metadata chunk if Copilot sends only `reasoning_opaque` or OpenRouter sends only `reasoning_details` | `0` when usage is reported without a reasoning count |
 | Google (Gemini, Vertex) | synthesised at the first thinking chunk | not visible | always, `0` when not reported |
 | Mistral, Amazon Bedrock | synthesised at the first thinking chunk | not visible | absent |
 | Pi Messages (Radius) | as the server's stream sends it | as the server's stream sends it | as the server reports it |

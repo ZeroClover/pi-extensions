@@ -15,6 +15,28 @@ async function start(): Promise<Pi> {
 }
 
 describe("request measurement", () => {
+	// request-measurement: Time to successful response headers.
+	it("records successful response and upgrade headers and omits headers from failed attempts", async () => {
+		const session = await start();
+		session.provider.respond(
+			reply(tokens(1)),
+			reply(tokens(1), { priorResponses: [{ status: 429, headers: {} }] }),
+			reply(tokens(1), { status: 503 }),
+			reply(tokens(1), { status: 101 }),
+		);
+		await session.prompt("direct success");
+		await session.prompt("success after rate limiting");
+		await session.prompt("only the failed attempt reported headers");
+		await session.prompt("upgraded stream");
+
+		expect(requestRecords(session).map((record) => record.headersMs)).toEqual([
+			expect.any(Number),
+			expect.any(Number),
+			undefined,
+			expect.any(Number),
+		]);
+	});
+
 	// request-measurement: Time to first token, Live output TPS over a sliding window, Settlement from provider usage.
 	// telemetry-history: Telemetry is persisted per run, Telemetry records are broadcast.
 	it("shows the live speed while streaming, and settles, persists, and broadcasts the right speed and TTFT", async () => {

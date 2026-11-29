@@ -65,6 +65,25 @@ The measurement SHALL also record the duration from request start to the first n
 - **WHEN** thinking deltas arrive from 1.0 s and the first text delta arrives at 6.0 s
 - **THEN** TTFT is 1.0 s and time to first visible text is 6.0 s
 
+### Requirement: Time to successful response headers
+
+A request record SHALL report `headersMs` as the elapsed time from request start to the first reported HTTP success (2xx) or protocol switch (101). If the transport reports neither, the record SHALL omit the field.
+
+#### Scenario: Provider retries a rate-limited request
+
+- **WHEN** the provider reports HTTP 429 at 10 ms and HTTP 200 at 1200 ms within one measured request
+- **THEN** the request record reports `headersMs` of 1200
+
+#### Scenario: No successful response headers reported
+
+- **WHEN** the transport only reports headers from a failed HTTP attempt and subsequently delivers an assistant response
+- **THEN** the request record omits `headersMs`
+
+#### Scenario: Transport reports a successful upgrade
+
+- **WHEN** the provider reports HTTP 101 at 30 ms and streams the response over the upgraded connection
+- **THEN** the request record reports `headersMs` of 30
+
 ### Requirement: Thinking and output are measured separately
 Thinking SHALL be measured as phases delimited by the provider's events: a phase opens at `thinking_start` (or at the first non-empty `thinking_delta` when no start event preceded it) and closes at `thinking_end` (or at the first following non-thinking event, or at the end of the request). The thinking time of a request SHALL be the summed wall time of its phases, silence included; thinking before the earliest exposed boundary is TTFT and SHALL NOT be guessed. Output deltas (text and tool-call) SHALL be accumulated into their own token estimate and active span as before. A request SHALL record whether its thinking was `none`, `hidden` (a phase without non-empty deltas) or `streamed`.
 
