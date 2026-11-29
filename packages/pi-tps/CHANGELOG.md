@@ -1,5 +1,11 @@
 # @zeroclover/pi-tps
 
+## 0.3.2
+
+### Patch Changes
+
+- After a provider retries a failed HTTP attempt, `headersMs` measures the time from request start to the successful response. The field is omitted when the provider reports only failed attempts.
+
 ## 0.3.1
 
 ### Patch Changes
