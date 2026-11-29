@@ -38,7 +38,8 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 	// rule still classifies the bare class name and the underscore form.
 	{ pattern: /context.?window.?exceeded/i, category: "context_overflow" },
 	{ pattern: /context.?length.?exceeded/i, category: "context_overflow" },
-	{ pattern: /request_too_large/i, category: "context_overflow" },
+	// Pi checks this complete identifier in the message text. It may also arrive only in a diagnostic code.
+	{ pattern: /(?<![a-z0-9_])request_too_large(?![a-z0-9_])/i, category: "context_overflow" },
 
 	// Auth: Anthropic `authentication_error` / `permission_error`, OpenAI `invalid_api_key`, gRPC `UNAUTHENTICATED` /
 	// `PERMISSION_DENIED`, Bedrock `AccessDeniedException`, LiteLLM `AuthenticationError` / `PermissionDeniedError`.
@@ -98,8 +99,20 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 	{ pattern: /bad.?request/i, category: "invalid_request" },
 ];
 
+/** Exact adapter messages from Pi's Google and Vertex streams, with the policy meanings of Google's FinishReason. */
+export const GOOGLE_DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
+	{ pattern: /^Google(?: Vertex)? prompt blocked: [^\s.]+/, category: "content_policy" },
+	{
+		pattern:
+			/^Provider stopped with: (?:SAFETY|BLOCKLIST|PROHIBITED_CONTENT|SPII|RECITATION|IMAGE_SAFETY|IMAGE_PROHIBITED_CONTENT|IMAGE_RECITATION|ESCALATION|MODEL_ARMOR)$/,
+		category: "content_policy",
+	},
+	{ pattern: /^Provider stopped with: PUP_LIMITED_DISABLED$/, category: "auth" },
+	{ pattern: /^Provider stopped with: MISSING_THOUGHT_SIGNATURE$/, category: "invalid_request" },
+];
+
 /**
- * Pi's Codex adapter (`openai-codex-responses.js:1268-1280`) renders a JSON error body as this message on every 429,
+ * Pi's Codex adapter (`openai-codex-responses`) renders a JSON error body as this message on every 429,
  * a transient `rate_limit_exceeded` included, and on any status whose error `code`, or `type` when `code` is absent,
  * contains `usage_limit_reached`, `usage_not_included` or `rate_limit_exceeded`. It appends ` Try again in ~N min.`
  * only when the body has `resets_at`; `~0 min` means the reset is under 30 s away or already past. Anchored to the
@@ -117,6 +130,7 @@ export const TRANSIENT_RULES: readonly Rule<TransientCategory>[] = [
 	// `rate_limit_error`, OpenAI `rate_limit_exceeded`, Bedrock `ThrottlingException` and Pi's `Throttling error:`
 	// prefix, gRPC `RESOURCE_EXHAUSTED`, Google's per-minute `Quota exceeded for quota metric`, LiteLLM's router.
 	{ pattern: /rate.?limit/i, category: "rate_limit" },
+	{ pattern: /rate increased too quickly/i, category: "rate_limit" },
 	{ pattern: /too many requests/i, category: "rate_limit" },
 	{ pattern: /throttl/i, category: "rate_limit" },
 	{ pattern: /resource.?(?:has been )?exhausted/i, category: "rate_limit" },
@@ -129,6 +143,7 @@ export const TRANSIENT_RULES: readonly Rule<TransientCategory>[] = [
 	{ pattern: /at capacity/i, category: "overloaded" },
 	{ pattern: /server_busy|servers are currently busy/i, category: "overloaded" },
 	{ pattern: /high demand/i, category: "overloaded" },
+	{ pattern: /admission ceiling/i, category: "overloaded" },
 
 	// Timeouts: Pi's `timed? out` / `timeout`, gRPC `DEADLINE_EXCEEDED`, Bedrock `ModelTimeoutException`, LiteLLM `Timeout`.
 	{ pattern: /timed? ?out/i, category: "timeout" },
@@ -149,6 +164,12 @@ export const TRANSIENT_RULES: readonly Rule<TransientCategory>[] = [
 	{ pattern: /http2 request did not get a response|pending stream has been canceled/i, category: "transport" },
 	{ pattern: /websocket.?(?:closed|error|connection.?limit.?reached)/i, category: "transport" },
 	{ pattern: /cut short after the reply had begun/i, category: "transport" },
+	// Pi 1.6.1: interrupted gateway and OpenRouter responses (#12227, #12206).
+	{
+		pattern: /ended the response before it was complete|stopped before completing the response/i,
+		category: "transport",
+	},
+	{ pattern: /connection to the provider was reset/i, category: "transport" },
 	{ pattern: /stream disconnected before completion/i, category: "transport" },
 	{ pattern: /stream was interrupted|http\/?2 stream failed/i, category: "transport" },
 	{ pattern: /request to \S+ failed, reason:/i, category: "transport" },
@@ -171,6 +192,10 @@ export const TRANSIENT_RULES: readonly Rule<TransientCategory>[] = [
 	},
 	{ pattern: /exceeded request buffer limit while retrying upstream/i, category: "server_error" },
 	{ pattern: /you can retry your request|try your request again|please retry your request/i, category: "server_error" },
+	// Pi 1.6.1: OpenRouter and Mistral finish errors, gateway generation failures (#12206, #12227, #12407).
+	{ pattern: /provider finish_reason: error\b|provider stopped with: error\b/i, category: "server_error" },
+	{ pattern: /returned an empty response|reported a failure while generating the response/i, category: "server_error" },
+	{ pattern: /repeat the request later/i, category: "server_error" },
 ];
 
 /** HTTP statuses that decide the category before transient wording does. */
