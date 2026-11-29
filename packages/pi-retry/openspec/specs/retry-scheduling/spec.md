@@ -91,10 +91,10 @@ The wait SHALL be cancellable, SHALL end early on a queued user message only whe
 #### Scenario: Session shutdown
 - **WHEN** a `session_shutdown` event is delivered during the wait
 - **THEN** the wait ends at once and no retry is sent
-- **AND** Pi 1.6 delivers the event only after a wait has ended (see "Quitting Pi during the wait")
+- **AND** Pi 1.7 delivers the event only after a wait has ended (see "Quitting Pi during the wait")
 
 #### Scenario: Quitting Pi during the wait
-- **WHEN** Pi starts aborting the run for shutdown during the wait (interactive Ctrl+D, a double Ctrl+C or `/quit`, SIGTERM or, off Windows, SIGHUP, an RPC client closing its input, or an SDK runtime dispose)
+- **WHEN** Pi starts aborting the run for shutdown during the wait (interactive Ctrl+D, a double Ctrl+C or `/quit`, SIGTERM, SIGHUP, Ctrl+Break in the Windows interactive terminal, an RPC client closing its input, or an SDK runtime dispose)
 - **THEN** Pi aborts the run and waits for it to settle before it delivers `session_shutdown` (since Pi 1.5.1), so the wait runs to its end before Pi exits; no retry is sent, and the `pi-retry` entry records the attempt as cancelled, as for an RPC `abort`
 - **AND** Ctrl+D, a double Ctrl+C and `/quit` first drain terminal input, then close the interactive screen before the abort; if the countdown expires during the drain, the retry can start before Pi aborts
 - **AND** in print, JSON and RPC modes a second handled signal exits at once, before the wait ends; no retry is sent and no `pi-retry` entry is recorded for that attempt

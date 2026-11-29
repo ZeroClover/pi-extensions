@@ -1,6 +1,6 @@
 import type { AssistantMessageDiagnostic } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
-import { failure, type Pi } from "../../../tools/e2e/src/index.ts";
+import { failure, type Pi, reply, text } from "../../../tools/e2e/src/index.ts";
 import { notices, startRetry } from "./fixtures.ts";
 
 let pi: Pi | undefined;
@@ -363,6 +363,48 @@ const ROWS: Row[] = [
 		category: "rate_limit",
 	},
 	{ source: "OpenRouter", text: "Provider returned error", decision: retried, category: "server_error" },
+	// Pi 1.6.1 recognises these temporary failures even when a provider returns no HTTP status.
+	...(
+		[
+			["OpenAI Codex", "Request rate increased too quickly: too many tokens", "rate_limit"],
+			["sference", "Waited 73.4s in queue, reaching this model's admission ceiling of 60s", "overloaded"],
+			["gateway", "The provider ended the response before it was complete.", "transport"],
+			["gateway", "The connection to the provider was reset.", "transport"],
+			["OpenRouter", "The model stopped before completing the response.", "transport"],
+			["gateway", "The provider reported a failure while generating the response.", "server_error"],
+			["OpenRouter", "Provider returned an empty response", "server_error"],
+			["OpenRouter", "Provider finish_reason: error (native_finish_reason: MALFORMED_FUNCTION_CALL)", "server_error"],
+			["Mistral", "Provider stopped with: error", "server_error"],
+			["recursive", "Unable to process request. Repeat the request later.", "server_error"],
+		] as const
+	).map(([source, text, category]): Row => ({ source, text, category, decision: retried })),
+	// error-classification: HTTP status recognition and provider vocabulary. A gateway error code can contain the
+	// Anthropic code as a substring while describing a different failure.
+	{
+		source: "gateway error with a longer code",
+		text: '503: {"message":"plugin_request_too_large"}',
+		decision: retried,
+		category: "server_error",
+	},
+	{
+		source: "bad request with a longer code",
+		text: '400: {"message":"request_too_large_for_plugin"}',
+		decision: stopped,
+		category: "invalid_request",
+	},
+	{
+		source: "standalone Anthropic error type",
+		text: '503: {"type":"request_too_large"}',
+		decision: stopped,
+		category: "context_overflow",
+	},
+	{
+		source: "standalone error code only in the diagnostic",
+		text: "503: Request failed",
+		diagnostics: [{ type: "provider_error", timestamp: 0, error: { message: "failed", code: "request_too_large" } }],
+		decision: stopped,
+		category: "context_overflow",
+	},
 	// LiteLLM proxy
 	{
 		source: "LiteLLM",
@@ -772,6 +814,42 @@ describe("error classification", () => {
 				notice: expect.stringMatching(new RegExp(`^pi-retry: ${row.decision}: ${row.category}\\b`)),
 			})),
 		);
+	});
+
+	// error-classification: Provider vocabulary and retry decision by category.
+	it("stops on Google blocks and bad requests while recovering from an interrupted or malformed response", async () => {
+		pi = await startRetry({ config: { maxRetries: 1 } });
+		const gemini = "google-generative-ai";
+		const vertex = "google-vertex";
+		const cases = [
+			[
+				gemini,
+				"Google prompt blocked: SAFETY. Safety rating: HARM_CATEGORY_DANGEROUS_CONTENT (HIGH)",
+				"content_policy",
+				false,
+			],
+			[vertex, "Google Vertex prompt blocked: OTHER", "content_policy", false],
+			[gemini, "Provider stopped with: SAFETY", "content_policy", false],
+			[gemini, "Provider stopped with: ESCALATION", "content_policy", false],
+			[vertex, "Provider stopped with: MODEL_ARMOR", "content_policy", false],
+			[gemini, "Provider stopped with: IMAGE_RECITATION", "content_policy", false],
+			[gemini, "Provider stopped with: PUP_LIMITED_DISABLED", "auth", false],
+			[gemini, "Provider stopped with: MISSING_THOUGHT_SIGNATURE", "invalid_request", false],
+			[gemini, "Provider stopped with: MALFORMED_RESPONSE", "unknown", true],
+			[vertex, "Provider stopped with: IMAGE_OTHER", "unknown", true],
+			[gemini, "Google stream ended without a finish reason after receiving 3 chunks", "transport", true],
+			[vertex, '{"error":{"code":503,"message":"Provider stopped with: SAFETY"}}', "server_error", true],
+			["openai-completions", "Provider stopped with: SAFETY", "unknown", true],
+		] as const;
+		for (const [api, message, category, retry] of cases) {
+			const before = pi.provider.requests.length;
+			const firstNotice = notices(pi).length;
+			pi.provider.respond(failure(message, { api }));
+			if (retry) pi.provider.respond(reply(text("recovered")));
+			await pi.prompt(`request for ${api}`);
+			expect(pi.provider.requests.length - before, message).toBe(retry ? 2 : 1);
+			expect(notices(pi)[firstNotice], message).toContain(`${category}: `);
+		}
 	});
 
 	// error-classification: Classification inputs ("Diagnostic error code", "Deterministic type only in a nested diagnostic").

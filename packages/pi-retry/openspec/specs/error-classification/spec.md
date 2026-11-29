@@ -6,11 +6,11 @@ Assigns every failed model request a category and a retry decision, so that dete
 ## Requirements
 
 ### Requirement: Classification inputs
-A failed model request SHALL be classified from the assistant message's error text, provider, diagnostics, and any error-status HTTP capture for that request. Only a message with stop reason `error` is classified; aborted and successful messages SHALL never be classified or retried.
+A failed model request SHALL be classified from the assistant message's error text, provider, adapter API, diagnostics, and any error-status HTTP capture for that request. Only a message with stop reason `error` is classified; aborted and successful messages SHALL never be classified or retried.
 
 #### Scenario: Inputs consulted
 - **WHEN** a failure is classified
-- **THEN** the inputs are the error text, the provider id, the diagnostics fields `details.status`, `details.errorCode` (Bedrock), `details.error.code` and `details.error.type` (pi-messages' parsed provider error object) and `error.code` (the thrown exception's code) when present, and the status and headers captured through `after_provider_response` when that event fired with status 400 or higher for this request
+- **THEN** the inputs are the error text, the provider id, the adapter API, the diagnostics fields `details.status`, `details.errorCode` (Bedrock), `details.error.code` and `details.error.type` (pi-messages' parsed provider error object) and `error.code` (the thrown exception's code) when present, and the status and headers captured through `after_provider_response` when that event fired with status 400 or higher for this request
 
 #### Scenario: Error text only
 - **WHEN** an assistant message has stop reason `error`, the text `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your organization's rate limit"}}` and no diagnostics
@@ -123,12 +123,33 @@ An HTTP status SHALL be taken from the captured response or diagnostics when ava
 - **AND** a user pattern such as `Proxy response` in `patterns.retryable` makes them retryable, under the usual retry decision: a matching `patterns.nonRetryable` entry or a hint above the acceptance limit still stops the failure
 
 ### Requirement: Provider vocabulary
-The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.6). The vocabulary SHALL be kept as reviewable tables with a source note per group.
+The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.7). The vocabulary SHALL be kept as reviewable tables with a source note per group.
 
 #### Scenario: Anthropic error types
 - **WHEN** the error text contains one of `rate_limit_error`, `overloaded_error`, `authentication_error`, `permission_error`, `not_found_error`, `invalid_request_error`, `request_too_large`, `api_error`
 - **THEN** the categories are, in order, `rate_limit`, `overloaded`, `auth`, `auth`, `not_found`, `invalid_request`, `context_overflow`, `server_error`
 - **AND** the `api_error` event `{"type":"error","error":{"type":"api_error","message":"Connection closed."}}` is `transport` (see "Transport failures added in Pi 1.5.1 and 1.6")
+
+#### Scenario: Google prompt and candidate blocks
+- **WHEN** the failed message uses `google-generative-ai` or `google-vertex` and its adapter reports `Google prompt blocked: <reason>` or `Google Vertex prompt blocked: <reason>`, including any following block description or safety ratings
+- **THEN** the category is `content_policy` and plain retry stops, including when the block reason is `OTHER`
+- **AND** an entire candidate stop message `Provider stopped with: <reason>` from either API is `content_policy` for `SAFETY`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `RECITATION`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION`, `ESCALATION` or `MODEL_ARMOR`
+- **AND** `PUP_LIMITED_DISABLED` is `auth` and `MISSING_THOUGHT_SIGNATURE` is `invalid_request` under the existing status rules
+- **AND** a candidate ending in `OTHER`, `IMAGE_OTHER` or `MALFORMED_RESPONSE`, or a stream ending without a finish reason, is retryable in the absence of other deterministic evidence
+- **AND** these Google rules apply only to the two Google adapter APIs, including when a custom provider selects one of them
+
+#### Scenario: Complete request size identifiers
+- **WHEN** the error text or a diagnostic error code contains the isolated identifier `request_too_large`
+- **THEN** it is `context_overflow` under the existing overflow precedence
+- **AND** a longer identifier such as `plugin_request_too_large` or `request_too_large_extra` falls through to the other rules, so a 503 with only that identifier is retryable as `server_error` and a 400 is `invalid_request`
+
+#### Scenario: Temporary provider errors added in Pi 1.6.1
+- **WHEN** the error text matches one of the following provider messages and no higher-precedence evidence applies
+- **THEN** `rate increased too quickly` is `rate_limit` and `admission ceiling` is `overloaded`
+- **AND** `ended the response before it was complete`, `connection to the provider was reset` and `stopped before completing the response` are `transport`
+- **AND** `Provider finish_reason: error` (including a trailing native finish reason), `Provider stopped with: error`, `returned an empty response`, `reported a failure while generating the response` and `Repeat the request later` are `server_error`
+- **AND** every one of these categories retries with a reason naming the matched wording
+- **AND** HTTP 525 in a status position, temporary provider unavailability and a generic Anthropic `api_error` still classify as `server_error`
 
 #### Scenario: OpenAI error codes
 - **WHEN** the error text contains one of `rate_limit_exceeded`, `insufficient_quota`, `invalid_api_key`, `model_not_found`, `context_length_exceeded`, `content_policy_violation`, `server_error`
@@ -199,7 +220,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 - **AND** `400 Prompt 超长`, the official table's wording for code 1261, is `invalid_request` and not retryable, while `400 Prompt exceeds max length` and `400 Prompt too long` are context overflow through Pi's patterns
 
 #### Scenario: Pi's lists are covered with documented differences
-- **WHEN** an error text matches an entry of Pi 1.6's built-in retryable or non-retryable lists, and no user pattern is configured
+- **WHEN** an error text matches an entry of Pi 1.7's built-in retryable or non-retryable lists, and no user pattern is configured
 - **THEN** the decision follows pi-retry's category, status and hint rules, not Pi's wording-only decision (Pi's overflow check, then `isRetryableAssistantError`). Pi's lists are covered, but the two decisions deliberately differ, as in these examples:
   - `quota exceeded`: Pi stops; here `rate_limit`, retried, because Google's per-minute `Quota exceeded for quota metric` resets.
   - A Gemini 429 that says `billing` and `Quota exceeded` and carries `"retryDelay": "33s"`: Pi stops; here `quota` with an accepted hint, retried.
@@ -214,7 +235,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
   - A proxy refusing the CONNECT tunnel, as in `Connection error.: Proxy response (403) !== 200 when HTTP Tunneling (UND_ERR_ABORTED)`: Pi retries, because `connection.?error` matches and it ignores the number; here the proxy's code is a status (see "Proxy tunnel status relayed in the error cause"), so 400, 401, 402 without a hint, 403, 404, 413 and 422 are not retried.
   - Cause text takes part in matching: `Connection error.: getaddrinfo ENOTFOUND unauthorized.example` is `auth` here, because of `unauthorized` in the host name, and not retried; Pi retries it.
 - **AND** these agree with Pi: `429 insufficient_quota` and `429: {"code":"1308",…}` stop (`quota` without a hint), and OpenAI's `429 … invalid_request_error … rate_limit_exceeded` is retried (`rate_limit`)
-- **AND** Pi recognises 429, 500, 502, 503, 504, 520 and 524 wherever no letter or digit touches the number; here a number counts only in a status position
+- **AND** Pi recognises 429, 500, 502, 503, 504, 520, 524 and 525 wherever no letter or digit touches the number; here a number counts only in a status position
 
 #### Scenario: Google per-minute quota
 - **WHEN** the error text is `429 Quota exceeded for quota metric 'Generate requests per minute'`

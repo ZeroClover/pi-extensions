@@ -6,6 +6,7 @@ import {
 	type Category,
 	CODEX_NO_RESET_RULE,
 	DETERMINISTIC_RULES,
+	GOOGLE_DETERMINISTIC_RULES,
 	isDeterministic,
 	isMappedStatus,
 	SPECIFIC_STATUSES,
@@ -129,6 +130,18 @@ function firstMatch<C extends Category>(
 }
 
 function categorise(message: AssistantMessage, text: string, status: number | undefined): Evidence {
+	const isServerStatus = status !== undefined && status >= 500 && status <= 599;
+	const discardInvalidRequest =
+		isServerStatus || (status !== undefined && OVERRIDING_STATUSES_FOR_INVALID_REQUEST.has(status));
+	// A Google block can include a free-form explanation after its reason. Classify the adapter's own message first.
+	if (message.api === "google-generative-ai" || message.api === "google-vertex") {
+		const google = firstMatch(
+			GOOGLE_DETERMINISTIC_RULES,
+			message.errorMessage ?? "",
+			(category) => category === "invalid_request" && discardInvalidRequest,
+		);
+		if (google) return google;
+	}
 	const throttled =
 		status === 429 ||
 		status === 529 ||
@@ -143,9 +156,6 @@ function categorise(message: AssistantMessage, text: string, status: number | un
 	const codex = CODEX_NO_RESET_RULE.pattern.exec(message.errorMessage ?? "");
 	if (codex) return { category: CODEX_NO_RESET_RULE.category, evidence: codex[0] };
 
-	const isServerStatus = status !== undefined && status >= 500 && status <= 599;
-	const discardInvalidRequest =
-		isServerStatus || (status !== undefined && OVERRIDING_STATUSES_FOR_INVALID_REQUEST.has(status));
 	const deterministic = firstMatch(
 		DETERMINISTIC_RULES,
 		text,

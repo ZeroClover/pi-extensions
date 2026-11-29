@@ -242,8 +242,8 @@ export default function (pi: ExtensionAPI): void {
 		publish(rt, ctx.ui);
 	});
 
-	pi.on("after_provider_response", () => {
-		runtime?.meter.responseHeaders();
+	pi.on("after_provider_response", (event) => {
+		if (event.status === 101 || (event.status >= 200 && event.status < 300)) runtime?.meter.responseHeaders();
 	});
 
 	pi.on("message_start", (event) => {

@@ -127,6 +127,11 @@ Header hints from `after_provider_response` SHALL be used only when the extensio
 - **WHEN** the gate conditions on Pi's settings hold, the failed message's API is `openai-codex-responses`, its error text is Pi's Codex message `You have hit your ChatGPT usage limit.`, and the window holds one capture with status 429 and `retry-after: 1`
 - **THEN** the category is `rate_limit` and the 1 s header hint is used
 
+#### Scenario: Error responses in Pi 1.7
+- **WHEN** the capture gate is open and one failed HTTP response from Anthropic, OpenAI Completions, OpenAI Responses or Azure Responses contains `Retry-After: 1`
+- **THEN** the plugin uses the one-second header hint and applies the usual 250 ms grace
+- **AND** on Google Generative AI and Google Vertex the error response event supplies the HTTP status and empty headers, so timing comes from diagnostics, text or backoff
+
 ### Requirement: Response capture window
 When the gate is open, the capture SHALL be the response event received between the failed request's `context` event and its assistant `message_end`; a window with no capture, more than one capture, or a capture with status below 400 yields no header hint. Captures are bound by this window, never by message object identity.
 

@@ -48,7 +48,7 @@ export interface RequestRecord {
 	ttftMs?: number;
 	/** Request start to the first non-empty text or tool-call delta. */
 	ttftTextMs?: number;
-	/** Request start to the provider's response headers. */
+	/** Request start to the first reported successful response or protocol switch. */
 	headersMs?: number;
 	/** Request start to `message_end`. */
 	elapsedMs: number;
