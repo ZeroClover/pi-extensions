@@ -1,5 +1,12 @@
 # @zeroclover/pi-retry
 
+## 0.1.4
+
+### Patch Changes
+
+- Stop retrying when Google or Vertex AI blocks a prompt or response, restricts the account, or reports a missing required thought signature.
+- Match `request_too_large` as a complete error code so a 503 carrying `plugin_request_too_large` can be retried. Retry notices now identify more rate limits, overloaded providers, and interrupted streams.
+
 ## 0.1.3
 
 ### Patch Changes

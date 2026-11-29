@@ -16,6 +16,10 @@
   dir: packages/pi-retry
   intents:
     - slow-ants-swim
+"@zeroclover/pi-retry@0.1.4":
+  dir: packages/pi-retry
+  intents:
+    - famous-socks-train
 "@zeroclover/pi-rtk@0.1.0":
   dir: packages/pi-rtk
   intents:
@@ -40,6 +44,10 @@
   dir: packages/pi-tps
   intents:
     - tame-kids-fail
+"@zeroclover/pi-tps@0.3.2":
+  dir: packages/pi-tps
+  intents:
+    - nice-zebras-smoke
 "@zeroclover/pi-web-access@0.1.0":
   dir: packages/pi-web-access
   intents:
