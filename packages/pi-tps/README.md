@@ -75,7 +75,7 @@ Fields are separated by ` | ` (see `separator` in [Configuration](#configuration
 | `run 12.3s` | Working | Elapsed time since the run started, including tool execution. |
 | `3 runs in 4m 12s` | Idle | Completed runs (prompts) on the branch and their summed wall-clock time (`1 run in 18.4s` for one). |
 | `↑40K ◎88%` | Idle | Total input tokens sent across the session (including cached tokens, since each request re-sends the conversation), with `◎` showing the share read from the prompt cache when non-zero. Omitted when no input was reported. |
-| `$0.050` | Idle | Total session cost in US dollars, shown when Pi reports a cost for the model. |
+| `$0.050` | Idle | Total reported cost in US dollars for requests pi-tps measured on the current branch. |
 
 ### Markers
 
@@ -203,7 +203,7 @@ All durations use a monotonic clock (`performance.now`).
   - Only positive samples count: TTFT is rounded to whole milliseconds, so a first token within 0.5 ms gives 0 and is skipped, because an average of 0 could never move again.
   - The first 10 samples form a plain mean (diluting cold starts). From the 11th sample on, each value is clamped to `[average / 3, average × 3]` and blended with weight 0.1, so the average reflects roughly the last 20 requests and a single outlier shifts it by at most +20% or −6.7%.
   - Averages update as soon as a request ends, before the `working` state is shown. Aborted requests are excluded.
-- **Session totals:** summed over all runs on the branch (aborted and burst runs included): runs and their wall-clock time, requests, input tokens (including cache reads and writes), cache reads, visible output tokens, thinking tokens, and cost (`usage.cost.total` when greater than zero).
+- **Session totals:** pi-tps sums its measured runs on the current branch, including aborted and burst requests. It reports runs and their wall-clock time, requests, input tokens (including cache reads and writes), cache reads, visible output tokens, thinking tokens, and cost (`usage.cost.total` when greater than zero). Pi's own footer and `/session` also count external usage that extensions record with `pi.appendUsage()`, such as a subagent's model calls in a separate session.
 - **Burst detection:** evaluated on output deltas only (deltas less than 1 ms apart form one batch). The output stream's token count is `usage.output − usage.reasoning` (when `usage.reasoning` is positive), `usage.output` (when no thinking phase was observed and no reasoning was reported), or the calibrated output estimate otherwise. A request is flagged as `burst` when any of the following holds:
   - `few-batches`: an output stream of at least 50 tokens arrived in fewer than 5 batches (including 0 deltas).
   - `cluster`: the output stream lasted more than 1 s and one 100 ms window carried at least 50 % of the arriving output tokens (estimate corrections are not arriving tokens). The windows skip the deltas of the 300 ms backlog window that opens each output phase, but the share is still taken of all arriving output tokens, so an answer that starts with a thinking phase's backlog is not a burst, while a flush after a stall still is.
@@ -213,15 +213,16 @@ All durations use a monotonic clock (`performance.now`).
 
 ### Thinking by backend
 
-How much of the thinking phase pi-tps can time depends on what Pi's provider adapter exposes (Pi 1.7):
+The table shows when each Pi 1.8 adapter signals a thinking phase and which reasoning token counts it reports.
 
 | Backend | Start of a thinking block | Hidden reasoning | `usage.reasoning` |
 |---|---|---|---|
 | Anthropic (and OpenRouter's `~anthropic/claude-*-latest` aliases) | real (`content_block_start` of a `thinking` or `redacted_thinking` block) | timed | only when the response carries `thinking_tokens`, else absent |
-| OpenAI Responses (and Azure, Codex) | real (reasoning item added), also when no summary is requested | timed | always, `0` when not reported |
-| OpenAI Completions (Ollama, llama.cpp, vLLM, GitHub Copilot, most proxies) | synthesised at the first reasoning text or metadata chunk | timed from the metadata chunk if Copilot sends only `reasoning_opaque` or OpenRouter sends only `reasoning_details` | `0` when usage is reported without a reasoning count |
-| Google (Gemini, Vertex) | synthesised at the first thinking chunk | not visible | always, `0` when not reported |
-| Mistral, Amazon Bedrock | synthesised at the first thinking chunk | not visible | absent |
+| OpenAI Responses (and Azure, Codex) | real (reasoning item added), also when no summary is requested | timed | `0` when usage is reported without a reasoning count |
+| OpenAI Completions (Ollama, llama.cpp, vLLM, GitHub Copilot, most proxies) | first reasoning text or metadata chunk | timed from Copilot's `reasoning_opaque` or OpenRouter's `reasoning_details`, including a `reasoning.text` entry with only a signature | `0` when usage is reported without a reasoning count |
+| Google (Gemini, Vertex) | first thought part with a `text` field | timed if the adapter receives an empty thought text field before the answer | `0` when usage is reported without a reasoning count |
+| Mistral | first non-empty thinking text | not visible | absent |
+| Amazon Bedrock | first `reasoningContent` chunk | a signature-only block is timed as hidden. Redacted content emits a placeholder that pi-tps counts as streamed. | absent |
 | Pi Messages (Radius) | as the server's stream sends it | as the server's stream sends it | as the server reports it |
 
 When the start event is synthesised at the first thinking chunk, any thinking before that chunk remains in TTFT. That delay is negligible for models that stream chain-of-thought token by token, but can be several seconds for models that stream summaries (such as Gemini), making their measured rate an upper bound.
