@@ -172,6 +172,8 @@ export const TRANSIENT_RULES: readonly Rule<TransientCategory>[] = [
 	{ pattern: /connection to the provider was reset/i, category: "transport" },
 	{ pattern: /stream disconnected before completion/i, category: "transport" },
 	{ pattern: /stream was interrupted|http\/?2 stream failed/i, category: "transport" },
+	// Pi 1.8: gateways can report an upstream SSE failure without an HTTP status.
+	{ pattern: /upstream.?sse.?stream.?failed/i, category: "transport" },
 	{ pattern: /request to \S+ failed, reason:/i, category: "transport" },
 
 	// Server errors: Pi's `server.?error` / `internal.?error` / `service.?unavailable` / gateway wording, Anthropic
@@ -194,6 +196,8 @@ export const TRANSIENT_RULES: readonly Rule<TransientCategory>[] = [
 	{ pattern: /you can retry your request|try your request again|please retry your request/i, category: "server_error" },
 	// Pi 1.6.1: OpenRouter and Mistral finish errors, gateway generation failures (#12206, #12227, #12407).
 	{ pattern: /provider finish_reason: error\b|provider stopped with: error\b/i, category: "server_error" },
+	// Pi 1.8: Gemini and Vertex can stop on a malformed response.
+	{ pattern: /provider stopped with: malformed_response\b/i, category: "server_error" },
 	{ pattern: /returned an empty response|reported a failure while generating the response/i, category: "server_error" },
 	{ pattern: /repeat the request later/i, category: "server_error" },
 ];

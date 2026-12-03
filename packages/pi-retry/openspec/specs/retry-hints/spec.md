@@ -128,7 +128,7 @@ Header hints from `after_provider_response` SHALL be used only when the extensio
 - **THEN** the category is `rate_limit` and the 1 s header hint is used
 
 #### Scenario: Error responses in Pi 1.7
-- **WHEN** the capture gate is open and one failed HTTP response from Anthropic, OpenAI Completions, OpenAI Responses or Azure Responses contains `Retry-After: 1`
+- **WHEN** the capture gate is open on Pi 1.8 and one failed HTTP response from Anthropic, OpenAI Completions, OpenAI Responses or Azure Responses contains `Retry-After: 1`
 - **THEN** the plugin uses the one-second header hint and applies the usual 250 ms grace
 - **AND** on Google Generative AI and Google Vertex the error response event supplies the HTTP status and empty headers, so timing comes from diagnostics, text or backoff
 
