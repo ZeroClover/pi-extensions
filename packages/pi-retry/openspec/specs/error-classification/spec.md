@@ -63,7 +63,7 @@ Each failure SHALL receive exactly one category: `rate_limit`, `overloaded`, `se
 - **THEN** the category is `context_overflow` and the failure is not retryable
 
 ### Requirement: Deterministic categories take precedence
-When the error text matches both a deterministic pattern (`auth`, `not_found`, `invalid_request`, `content_policy`, `context_overflow`, `quota`) and a transient pattern, the deterministic category SHALL win, except that a recognised HTTP status of 408, 409, 429 or 5xx (captured, from diagnostics, or from the text) SHALL override a text match for `invalid_request`. Context overflow SHALL NOT be assumed when the recognised status is 429 or 529 or a `rate_limit` / `overloaded` word rule matches. When the text matches both `quota` and `invalid_request` wording, `quota` SHALL win. Pi's Codex usage-limit message that carries no usable reset time SHALL be `rate_limit`, although it contains `usage limit` wording (see Provider vocabulary, "Codex usage limit without a reset time").
+A deterministic pattern SHALL take precedence over transient wording. A recognised HTTP 408, 409, 429 or 5xx status SHALL override `invalid_request` wording. Status 429 or 529, or a `rate_limit` or `overloaded` word match, SHALL suppress context-overflow detection. Quota wording SHALL override `invalid_request` wording. Pi's Codex usage-limit message without a usable reset time SHALL be `rate_limit` (see "Codex usage limit without a reset time").
 
 #### Scenario: Auth error mentioning a status
 - **WHEN** the error text is `401 {"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}`
@@ -123,7 +123,7 @@ An HTTP status SHALL be taken from the captured response or diagnostics when ava
 - **AND** a user pattern such as `Proxy response` in `patterns.retryable` makes them retryable, under the usual retry decision: a matching `patterns.nonRetryable` entry or a hint above the acceptance limit still stops the failure
 
 ### Requirement: Provider vocabulary
-The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.7). The vocabulary SHALL be kept as reviewable tables with a source note per group.
+The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.8). The vocabulary SHALL be kept as reviewable tables with a source note per group.
 
 #### Scenario: Anthropic error types
 - **WHEN** the error text contains one of `rate_limit_error`, `overloaded_error`, `authentication_error`, `permission_error`, `not_found_error`, `invalid_request_error`, `request_too_large`, `api_error`
@@ -135,7 +135,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 - **THEN** the category is `content_policy` and plain retry stops, including when the block reason is `OTHER`
 - **AND** an entire candidate stop message `Provider stopped with: <reason>` from either API is `content_policy` for `SAFETY`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `RECITATION`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION`, `ESCALATION` or `MODEL_ARMOR`
 - **AND** `PUP_LIMITED_DISABLED` is `auth` and `MISSING_THOUGHT_SIGNATURE` is `invalid_request` under the existing status rules
-- **AND** a candidate ending in `OTHER`, `IMAGE_OTHER` or `MALFORMED_RESPONSE`, or a stream ending without a finish reason, is retryable in the absence of other deterministic evidence
+- **AND** a candidate ending in `OTHER` or `IMAGE_OTHER`, or a stream ending without a finish reason, is retryable in the absence of other deterministic evidence
 - **AND** these Google rules apply only to the two Google adapter APIs, including when a custom provider selects one of them
 
 #### Scenario: Complete request size identifiers
@@ -220,7 +220,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 - **AND** `400 Prompt 超长`, the official table's wording for code 1261, is `invalid_request` and not retryable, while `400 Prompt exceeds max length` and `400 Prompt too long` are context overflow through Pi's patterns
 
 #### Scenario: Pi's lists are covered with documented differences
-- **WHEN** an error text matches an entry of Pi 1.7's built-in retryable or non-retryable lists, and no user pattern is configured
+- **WHEN** an error text matches an entry of Pi 1.8's built-in retryable or non-retryable lists, and no user pattern is configured
 - **THEN** the decision follows pi-retry's category, status and hint rules, not Pi's wording-only decision (Pi's overflow check, then `isRetryableAssistantError`). Pi's lists are covered, but the two decisions deliberately differ, as in these examples:
   - `quota exceeded`: Pi stops; here `rate_limit`, retried, because Google's per-minute `Quota exceeded for quota metric` resets.
   - A Gemini 429 that says `billing` and `Quota exceeded` and carries `"retryDelay": "33s"`: Pi stops; here `quota` with an accepted hint, retried.
@@ -244,6 +244,14 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 #### Scenario: Billing quota
 - **WHEN** the error text is `You exceeded your current quota, please check your plan and billing details` with no hint
 - **THEN** the category is `quota` and the failure is not retryable
+
+#### Scenario: Upstream SSE stream failure
+- **WHEN** the error reads `upstream_error: upstream SSE stream failed` with no higher-priority classification evidence and default retry settings for the extension
+- **THEN** the retry is scheduled as `transport` and its notice and session record identify the upstream SSE stream failure
+
+#### Scenario: Google malformed response
+- **WHEN** Google Generative AI or Google Vertex ends a candidate with the error `Provider stopped with: MALFORMED_RESPONSE` with no higher-priority classification evidence and default retry settings for the extension
+- **THEN** the retry is scheduled as `server_error` and its notice and session record identify the malformed provider response
 
 ### Requirement: User-defined patterns
 Patterns from the configuration (`patterns.retryable`, `patterns.nonRetryable`) SHALL be tested before the built-in vocabulary. A `nonRetryable` match makes the failure non-retryable; a `retryable` match makes it retryable even for a built-in deterministic category such as `quota` without a hint. `nonRetryable` wins over `retryable`. The category stays the built-in one, or `unknown` when none matches. Neither override lifts the retry-after acceptance limit.

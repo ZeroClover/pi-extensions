@@ -700,6 +700,12 @@ const ROWS: Row[] = [
 	},
 	{ source: "gateway response.failed", text: "HTTP/2 stream failed", decision: retried, category: "transport" },
 	{
+		source: "gateway upstream SSE failure",
+		text: "upstream_error: upstream SSE stream failed",
+		decision: retried,
+		category: "transport",
+	},
+	{
 		source: "node-fetch (google-vertex ADC token refresh)",
 		text: "request to https://oauth2.googleapis.com/token failed, reason: ",
 		decision: retried,
@@ -835,7 +841,8 @@ describe("error classification", () => {
 			[gemini, "Provider stopped with: IMAGE_RECITATION", "content_policy", false],
 			[gemini, "Provider stopped with: PUP_LIMITED_DISABLED", "auth", false],
 			[gemini, "Provider stopped with: MISSING_THOUGHT_SIGNATURE", "invalid_request", false],
-			[gemini, "Provider stopped with: MALFORMED_RESPONSE", "unknown", true],
+			[gemini, "Provider stopped with: MALFORMED_RESPONSE", "server_error", true],
+			[vertex, "Provider stopped with: MALFORMED_RESPONSE", "server_error", true],
 			[vertex, "Provider stopped with: IMAGE_OTHER", "unknown", true],
 			[gemini, "Google stream ended without a finish reason after receiving 3 chunks", "transport", true],
 			[vertex, '{"error":{"code":503,"message":"Provider stopped with: SAFETY"}}', "server_error", true],

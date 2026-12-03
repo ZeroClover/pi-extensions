@@ -91,11 +91,11 @@ The wait SHALL be cancellable, SHALL end early on a queued user message only whe
 #### Scenario: Session shutdown
 - **WHEN** a `session_shutdown` event is delivered during the wait
 - **THEN** the wait ends at once and no retry is sent
-- **AND** Pi 1.7 delivers the event only after a wait has ended (see "Quitting Pi during the wait")
+- **AND** Pi 1.8 delivers the event only after a wait has ended (see "Quitting Pi during the wait")
 
 #### Scenario: Quitting Pi during the wait
 - **WHEN** Pi starts aborting the run for shutdown during the wait (interactive Ctrl+D, a double Ctrl+C or `/quit`, SIGTERM, SIGHUP, Ctrl+Break in the Windows interactive terminal, an RPC client closing its input, or an SDK runtime dispose)
-- **THEN** Pi aborts the run and waits for it to settle before it delivers `session_shutdown` (since Pi 1.5.1), so the wait runs to its end before Pi exits; no retry is sent, and the `pi-retry` entry records the attempt as cancelled, as for an RPC `abort`
+- **THEN** Pi aborts the run and waits for it to settle before it delivers `session_shutdown` (since Pi 1.5.1), so with a connected terminal or non-interactive client the wait runs to its end before Pi exits; no retry is sent, and the `pi-retry` entry records the attempt as cancelled, as for an RPC `abort`
 - **AND** Ctrl+D, a double Ctrl+C and `/quit` first drain terminal input, then close the interactive screen before the abort; if the countdown expires during the drain, the retry can start before Pi aborts
 - **AND** in print, JSON and RPC modes a second handled signal exits at once, before the wait ends; no retry is sent and no `pi-retry` entry is recorded for that attempt
 - **AND** cancelling first (Escape or `/retry cancel`) lets Pi exit at once
@@ -107,6 +107,11 @@ The wait SHALL be cancellable, SHALL end early on a queued user message only whe
 #### Scenario: Reload command during the wait
 - **WHEN** the user runs the built-in `/reload`, or an extension command calls `ctx.reload()` or an SDK host calls `AgentSession.reload()`, during the wait
 - **THEN** Pi refuses it because the session is busy, and the wait continues; the user cancels the wait first and then reloads
+
+#### Scenario: Interactive terminal disappears during a wait
+- **WHEN** Pi 1.8 detects a lost interactive terminal while pi-retry is waiting
+- **THEN** Pi starts session cleanup and limits the remaining cleanup time to five seconds
+- **AND** if the wait still has more than five seconds left, Pi can exit with code 129 before it records the scheduled or cancelled attempt
 
 ### Requirement: Continuation
 When the wait completes, the extension SHALL return a boundary result that preserves earlier handlers' drafts, hides the failed assistant message from model context while keeping it in the session file, records the attempt, and requests one continuation on the same context plus any queued messages. No retry SHALL be scheduled when an earlier handler already drafted a compaction.
