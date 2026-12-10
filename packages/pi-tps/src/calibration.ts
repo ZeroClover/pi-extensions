@@ -17,11 +17,11 @@ export const CALIBRATION_DIR_NAME = "pi-tps-calibration";
  * The token kinds calibrated separately: visible output (text and tool calls) and thinking. The output ratio is near 1
  * for every model, the thinking ratio only for models that stream their full chain of thought.
  */
-export type CalibrationKind = "output" | "thinking";
+type CalibrationKind = "output" | "thinking";
 
 export const CALIBRATION_KINDS: readonly CalibrationKind[] = ["output", "thinking"];
 
-export interface RatioEntry {
+interface RatioEntry {
 	ratio: number;
 	samples: number;
 	/** Wall-clock milliseconds of the last update. */
@@ -29,7 +29,7 @@ export interface RatioEntry {
 }
 
 /** The ratios of one model; each kind is present once a sample of that kind was applied. */
-export interface CalibrationEntry {
+interface CalibrationEntry {
 	output?: RatioEntry;
 	thinking?: RatioEntry;
 }
@@ -47,14 +47,14 @@ export interface CalibrationSample {
 }
 
 /** A sample to store under one model key. */
-export interface KeyedSample {
+interface KeyedSample {
 	key: string;
 	kind: CalibrationKind;
 	sample: CalibrationSample;
 }
 
 /** Per session: the highest sample number applied, and when the session last published. */
-export interface WriterRecord {
+interface WriterRecord {
 	seq: number;
 	at: number;
 }
@@ -81,13 +81,13 @@ export function calibrationKeys(provider: string, model: string, responseModel?:
 	return keys;
 }
 
-export function clampRatio(kind: CalibrationKind, ratio: number): number {
+function clampRatio(kind: CalibrationKind, ratio: number): number {
 	const max = kind === "output" ? CALIBRATION_MAX_OUTPUT_RATIO : CALIBRATION_MAX_THINKING_RATIO;
 	return Math.min(max, Math.max(CALIBRATION_MIN_RATIO, ratio));
 }
 
 /** Tiny responses carry too much rounding noise to learn from. */
-export function isCalibratable(sample: CalibrationSample): boolean {
+function isCalibratable(sample: CalibrationSample): boolean {
 	return (
 		Number.isFinite(sample.reported) &&
 		sample.reported > 0 &&
@@ -97,7 +97,7 @@ export function isCalibratable(sample: CalibrationSample): boolean {
 }
 
 /** Exponential moving average of `reported / estimated`; the first sample sets the ratio directly. */
-export function nextRatio(
+function nextRatio(
 	kind: CalibrationKind,
 	previous: RatioEntry | undefined,
 	sample: CalibrationSample,
@@ -110,7 +110,7 @@ export function nextRatio(
 }
 
 /** The model entry after one sample of one kind; the other kind is unchanged. */
-export function nextEntry(
+function nextEntry(
 	previous: CalibrationEntry | undefined,
 	kind: CalibrationKind,
 	sample: CalibrationSample,
@@ -157,7 +157,7 @@ function parseWriter(value: unknown): WriterRecord | undefined {
  * One parsed calibration version: `current` with its models (individual invalid entries skipped with a warning),
  * `other-format` for a file of another format version, or `invalid` when the content cannot be used at all.
  */
-export type ParsedCalibration =
+type ParsedCalibration =
 	| {
 			status: "current";
 			models: Map<string, CalibrationEntry>;
@@ -167,7 +167,7 @@ export type ParsedCalibration =
 	| { status: "other-format" }
 	| { status: "invalid"; warning: string };
 
-export function parseCalibration(text: string): ParsedCalibration {
+function parseCalibration(text: string): ParsedCalibration {
 	const models = new Map<string, CalibrationEntry>();
 	const writers = new Map<string, WriterRecord>();
 	let json: unknown;
@@ -209,7 +209,7 @@ const KEPT_VERSIONS = 3;
 const PUBLISH_ATTEMPTS = 5;
 const DAY_MS = 86_400_000;
 /** Records of sessions that have not published for this long are removed; only crashed sessions leave them. */
-export const WRITER_RETENTION_MS = 7 * DAY_MS;
+const WRITER_RETENTION_MS = 7 * DAY_MS;
 /**
  * A session whose own record vanished treats its unconfirmed samples as possibly applied once its last creation is
  * this old: one day earlier than other sessions may remove the record, as a margin for clock differences.
@@ -255,7 +255,7 @@ function replay(base: ReadonlyMap<string, CalibrationEntry>, samples: readonly P
  *
  * Methods return warning texts instead of reporting them so the caller can use the context of its event.
  */
-export class CalibrationStore {
+class CalibrationStore {
 	private readonly writer = randomUUID();
 	private nextSeq = 1;
 	/** Highest sample number contained in a file this session created, and when it created it. */

@@ -1,5 +1,5 @@
 /** Schedules a repeating callback and returns a function that cancels it. */
-export type ScheduleInterval = (callback: () => void, intervalMs: number) => () => void;
+type ScheduleInterval = (callback: () => void, intervalMs: number) => () => void;
 
 export const scheduleInterval: ScheduleInterval = (callback, intervalMs) => {
 	const handle = setInterval(callback, intervalMs);

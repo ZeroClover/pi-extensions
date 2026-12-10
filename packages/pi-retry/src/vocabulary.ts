@@ -14,16 +14,10 @@ export type Category =
 	| "unknown";
 
 /** Categories that never succeed on a plain retry; `quota` succeeds only after its reset time. */
-export type DeterministicCategory =
-	| "context_overflow"
-	| "auth"
-	| "not_found"
-	| "content_policy"
-	| "invalid_request"
-	| "quota";
-export type TransientCategory = "rate_limit" | "overloaded" | "timeout" | "transport" | "server_error";
+type DeterministicCategory = "context_overflow" | "auth" | "not_found" | "content_policy" | "invalid_request" | "quota";
+type TransientCategory = "rate_limit" | "overloaded" | "timeout" | "transport" | "server_error";
 
-export interface Rule<C extends Category = Category> {
+interface Rule<C extends Category = Category> {
 	pattern: RegExp;
 	category: C;
 }

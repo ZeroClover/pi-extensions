@@ -1,9 +1,6 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { PullRequest } from "./batch.ts";
 import { field, ReleaseError } from "./errors.ts";
-import { type Runner, runChecked } from "./exec.ts";
+import type { Runner } from "./exec.ts";
 
 /** The GitHub operations the release workflow needs; tests substitute doubles. */
 export interface GitHub {
@@ -11,8 +8,6 @@ export interface GitHub {
 	/** The commit a tag points to, or undefined when the tag does not exist. */
 	tagTarget(tag: string): Promise<string | undefined>;
 	createTag(tag: string, sha: string): Promise<void>;
-	releaseExists(tag: string): Promise<boolean>;
-	createRelease(tag: string, notes: string): Promise<void>;
 }
 
 interface ApiResponse {
@@ -21,7 +16,7 @@ interface ApiResponse {
 }
 
 /** Splits `gh api --include` output into its HTTP status and JSON body; the status line decides, not the exit code. */
-export function parseIncluded(stdout: string): { readonly status: number; readonly body: string } | undefined {
+function parseIncluded(stdout: string): { readonly status: number; readonly body: string } | undefined {
 	const status = /^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1];
 	if (status === undefined) {
 		return undefined;
@@ -112,40 +107,6 @@ export function ghGitHub(run: Runner, repo: string): GitHub {
 			]);
 			if (response.status !== 201) {
 				throw unexpected(`creating tag ${tag}`, response);
-			}
-		},
-
-		async releaseExists(tag) {
-			const response = await api([`repos/${repo}/releases/tags/${encodeURIComponent(tag)}`]);
-			if (response.status === 404) {
-				return false;
-			}
-			if (response.status !== 200) {
-				throw unexpected(`release ${tag}`, response);
-			}
-			return true;
-		},
-
-		async createRelease(tag, notes) {
-			const dir = await mkdtemp(join(tmpdir(), "release-notes-"));
-			try {
-				const file = join(dir, "notes.md");
-				await writeFile(file, `${notes}\n`);
-				// --verify-tag: never let gh create a missing tag at the current default-branch head.
-				await runChecked(run, "gh", [
-					"release",
-					"create",
-					tag,
-					"--repo",
-					repo,
-					"--verify-tag",
-					"--title",
-					tag,
-					"--notes-file",
-					file,
-				]);
-			} finally {
-				await rm(dir, { recursive: true, force: true });
 			}
 		},
 	};

@@ -44,7 +44,7 @@ const COMPACT_SEGMENT = /(\d+(?:\.\d+)?)(ms|d|h|m|s)/g;
 const WORD_DURATION = /^(\d+(?:\.\d+)?)\s*([a-z]+)$/i;
 
 /** Parses a duration written by a provider into milliseconds; undefined when it is not one. */
-export function parseDuration(text: string): number | undefined {
+function parseDuration(text: string): number | undefined {
 	const trimmed = text.trim();
 	if (new RegExp(`^(?:${DURATION})$`, "i").test(trimmed)) {
 		const word = WORD_DURATION.exec(trimmed);
@@ -105,7 +105,7 @@ function hint(delayMs: number | undefined, source: string): Hint | undefined {
  * Reads a hint from response headers. `retry-after-ms` and `retry-after` apply to every error status; the
  * window-reset headers describe quota windows and apply only to a 429.
  */
-export function headerHint(headers: Readonly<Record<string, string>>, status: number, now: number): Hint | undefined {
+function headerHint(headers: Readonly<Record<string, string>>, status: number, now: number): Hint | undefined {
 	const lower = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
 	const read = (name: string): string | undefined => lower.get(name);
 
@@ -138,7 +138,7 @@ export function headerHint(headers: Readonly<Record<string, string>>, status: nu
 }
 
 /** Reads `retryAfterMs`, `retryAfter` or `retryDelay` from diagnostic details, with the matching header's units. */
-export function diagnosticHint(diagnostics: readonly AssistantMessageDiagnostic[], now: number): Hint | undefined {
+function diagnosticHint(diagnostics: readonly AssistantMessageDiagnostic[], now: number): Hint | undefined {
 	for (const diagnostic of diagnostics) {
 		const details = diagnostic.details;
 		if (!details) continue;
@@ -207,7 +207,7 @@ const TEXT_FORMS: readonly TextForm[] = [
 ];
 
 /** Reads a hint from the error text. */
-export function textHint(text: string, now: number): Hint | undefined {
+function textHint(text: string, now: number): Hint | undefined {
 	for (const form of TEXT_FORMS) {
 		const value = form.pattern.exec(text)?.[1];
 		const found = value === undefined ? undefined : hint(form.parse(value, now), form.source);
@@ -216,7 +216,7 @@ export function textHint(text: string, now: number): Hint | undefined {
 	return undefined;
 }
 
-export interface HintInput {
+interface HintInput {
 	/** Headers of the failed request's error response, with its status, when the capture gate allowed them. */
 	capture?: { status: number; headers: Readonly<Record<string, string>> } | undefined;
 	/** Shortest captured header hint accepted; shorter header hints are ignored so diagnostics and text can decide. */
@@ -240,7 +240,7 @@ export function extractHint(input: HintInput): Hint | undefined {
 	);
 }
 
-export type HintVerdict = { accepted: true; delayMs: number } | { accepted: false; reason: string };
+type HintVerdict = { accepted: true; delayMs: number } | { accepted: false; reason: string };
 
 /** Compares a hint with `maxRetryAfterMs` (0 disables the limit); an accepted hint waits its value plus the grace. */
 export function acceptHint(found: Hint, maxRetryAfterMs: number): HintVerdict {

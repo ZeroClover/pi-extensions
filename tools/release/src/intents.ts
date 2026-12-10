@@ -2,7 +2,7 @@ import { parse } from "yaml";
 import { errorMessage, isRecord, ReleaseError } from "./errors.ts";
 import { normalizeProjectDir } from "./ledger.ts";
 
-export type BumpType = "none" | "patch" | "minor" | "major";
+type BumpType = "none" | "patch" | "minor" | "major";
 
 /** One `.changeset/<id>.md` change intent, parsed with pnpm's rules. */
 export interface ChangeIntent {

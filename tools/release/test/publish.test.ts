@@ -49,14 +49,13 @@ afterAll(async () => {
 	await rm(scratch, { recursive: true, force: true });
 });
 
-/** Before each publication: pi-b 2.1.1 and 2.1.2 on the registry, no tag and no release on GitHub. */
+/** Before each publication: pi-b 2.1.1 and 2.1.2 on the registry, no tag on GitHub. */
 beforeEach(async () => {
 	registry.reset();
 	registry.publish(B, "2.1.1");
 	registry.publish(B, "2.1.2");
 	await repo.gh.update((state) => {
 		state.tags = {};
-		state.releases = {};
 		state.failOnce = [];
 		state.calls = [];
 	});
@@ -84,17 +83,7 @@ async function batch(): Promise<BatchFile> {
 
 /** GitHub calls that create something, from the stub's call log. */
 async function creations(): Promise<string[]> {
-	return (await repo.gh.read()).calls.filter(
-		(call) => call.startsWith("create-tag") || call.startsWith("release-create"),
-	);
-}
-
-/** The CHANGELOG section of a version at the release commit, as reviewed. */
-async function section(dirName: string, version: string): Promise<string> {
-	const changelog = await repo.show(source, `packages/${dirName}/CHANGELOG.md`);
-	const start = changelog.indexOf(`## ${version}\n`);
-	const next = changelog.indexOf("\n## ", start + 1);
-	return changelog.slice(start + `## ${version}\n`.length, next < 0 ? undefined : next).trim();
+	return (await repo.gh.read()).calls.filter((call) => call.startsWith("create-tag"));
 }
 
 describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
@@ -109,8 +98,8 @@ describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
 		expect(verified.stdout).toContain("commands [pi-b]");
 	});
 
-	// package-releases: Release descriptions come from reviewed prose, Tags record package versions after publication, Retry the original batch without new version decisions.
-	it("uploads the verified bytes once, tags the release commit, announces the changelog, and a rerun does nothing", async () => {
+	// package-releases: Tags record package versions after publication, Retry the original batch without new version decisions.
+	it("uploads the verified bytes once, tags the release commit, and a rerun does nothing", async () => {
 		const first = await publish();
 		expect(first.code, first.output).toBe(0);
 		const { members } = await batch();
@@ -123,9 +112,6 @@ describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
 		);
 		const state = await repo.gh.read();
 		expect(state.tags).toEqual({ [`${A}@0.1.0`]: source, [`${B}@2.1.3`]: source });
-		expect(state.releases[`${A}@0.1.0`]).toEqual({ title: `${A}@0.1.0`, notes: `${await section("pi-a", "0.1.0")}\n` });
-		expect(state.releases[`${B}@2.1.3`]?.notes).toBe(`${await section("pi-b", "2.1.3")}\n`);
-		expect(state.releases[`${B}@2.1.3`]?.notes).toMatch(/B urgent fix/);
 
 		await repo.gh.update((next) => {
 			next.calls = [];
@@ -134,7 +120,7 @@ describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
 		expect(rerun.code, rerun.output).toBe(0);
 		expect(registry.uploads).toHaveLength(2);
 		expect(await creations()).toEqual([]);
-		expect(rerun.stdout).toContain(`| \`${A}@0.1.0\` | already-published | existing | existing |  |`);
+		expect(rerun.stdout).toContain(`| \`${A}@0.1.0\` | already-published | existing |  |`);
 	});
 
 	// package-releases: Retry the original batch without new version decisions (an outage is not "not published").
@@ -148,14 +134,14 @@ describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
 	});
 
 	// package-releases: Recover using only the original release SHA, Retry the original batch without new version decisions.
-	it("finishes a half-announced release on rerun without uploading again", async () => {
+	it("finishes a partially tagged release on rerun without uploading again", async () => {
 		await repo.gh.update((state) => {
-			state.failOnce = [`release-create ${A}@0.1.0`];
+			state.failOnce = [`create-tag ${A}@0.1.0`];
 		});
 		const failed = await publish();
 		expect(failed.code).toBe(1);
 		expect(registry.uploads).toHaveLength(2);
-		expect(Object.keys((await repo.gh.read()).releases)).toEqual([`${B}@2.1.3`]);
+		expect(Object.keys((await repo.gh.read()).tags)).toEqual([`${B}@2.1.3`]);
 
 		await repo.gh.update((state) => {
 			state.calls = [];
@@ -163,7 +149,8 @@ describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
 		const rerun = await publish();
 		expect(rerun.code, rerun.output).toBe(0);
 		expect(registry.uploads).toHaveLength(2);
-		expect(await creations()).toEqual([`release-create ${A}@0.1.0`]);
+		expect(await creations()).toEqual([`create-tag ${A}@0.1.0`]);
+		expect((await repo.gh.read()).tags).toEqual({ [`${A}@0.1.0`]: source, [`${B}@2.1.3`]: source });
 	});
 
 	// package-releases: Tags record package versions after publication (never moved).
@@ -178,7 +165,6 @@ describe("cli.ts verify and publish", { timeout: 60_000 }, () => {
 		);
 		const state = await repo.gh.read();
 		expect(state.tags[`${B}@2.1.3`]).toBe(parent);
-		expect(state.releases[`${B}@2.1.3`]).toBeUndefined();
 	});
 
 	// package-releases: Validate the actual installable package (publish accepts only the verified bytes).

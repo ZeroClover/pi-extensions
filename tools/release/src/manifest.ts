@@ -3,7 +3,7 @@ import { errorMessage, field, isRecord, isStringArray, ReleaseError } from "./er
 import { isSemver, normalizeProjectDir } from "./ledger.ts";
 
 /** Every plugin publishes as `@zeroclover/<directory name>` from `packages/<directory name>/`. */
-export const SCOPE = "@zeroclover";
+const SCOPE = "@zeroclover";
 export const PACKAGES_DIR = "packages";
 
 /** Supplied by Pi at runtime: peer dependencies with range "*", never bundled. */
@@ -68,7 +68,7 @@ export function dirNameOfPlugin(name: string): string | undefined {
 export const GLOB = /[*?[\]{}!]/;
 
 /** The `pi` manifest resource kinds a package can declare. */
-export const RESOURCE_KINDS = ["extensions", "skills", "prompts", "themes"] as const;
+const RESOURCE_KINDS = ["extensions", "skills", "prompts", "themes"] as const;
 
 /** Every declared `pi` resource entry as [kind, entry]; non-string entries are reported as problems. */
 export function piResources(manifest: PluginManifest): {

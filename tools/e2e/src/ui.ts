@@ -7,14 +7,14 @@ import {
 	type WorkingIndicatorOptions,
 } from "@earendil-works/pi-coding-agent";
 
-export type NoticeLevel = "info" | "warning" | "error";
+type NoticeLevel = "info" | "warning" | "error";
 
-export type WorkingCall =
+type WorkingCall =
 	| { kind: "message"; message: string | undefined }
 	| { kind: "visible"; visible: boolean }
 	| { kind: "indicator"; options: WorkingIndicatorOptions | undefined };
 
-export interface Notice {
+interface Notice {
 	level: NoticeLevel;
 	message: string;
 }
@@ -107,7 +107,7 @@ const BG: Record<ThemeBg, string> = {
 };
 
 /** A concrete theme: `ctx.ui.theme` must be a real `Theme`, and Pi exports only its constructor. */
-export function testTheme(): Theme {
+function testTheme(): Theme {
 	return new Theme(FG, BG, "truecolor", { name: "e2e" });
 }
 
@@ -115,7 +115,7 @@ export function testTheme(): Theme {
 const ANSI = /\x1b\[[0-9;:]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 /** The text as a terminal shows it, without colour and style codes. */
-export function stripAnsi(text: string): string {
+function stripAnsi(text: string): string {
 	return text.replace(ANSI, "");
 }
 

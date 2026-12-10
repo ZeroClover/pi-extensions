@@ -2,9 +2,9 @@ import type { GateState } from "./capture.ts";
 import type { RetryController } from "./controller.ts";
 import { formatRemaining } from "./format.ts";
 
-export const RETRY_USAGE = "Usage: /retry [cancel|on|off] (no argument shows the configuration and state)";
+const RETRY_USAGE = "Usage: /retry [cancel|on|off] (no argument shows the configuration and state)";
 
-export interface CommandResult {
+interface CommandResult {
 	message: string;
 	level: "info" | "warning";
 }

@@ -18,7 +18,7 @@ import {
 const DEFAULT_MAX_RESULTS = 5;
 const SNIPPET_LIMIT = 500;
 const CONTENT_LIMIT = 4000;
-export const TRUNCATION_MARKER = " […]";
+const TRUNCATION_MARKER = " […]";
 
 const parameters = Type.Object({
 	query: Type.String({ description: "Search query" }),

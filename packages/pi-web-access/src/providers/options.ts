@@ -2,7 +2,7 @@ import { asNumber, asString, field, isRecord } from "../json.ts";
 import type { ProviderEntry, WebProvider } from "../types.ts";
 
 /** How the configuration parser validates one type-specific option. */
-export interface OptionSpec {
+interface OptionSpec {
 	/** What a valid value looks like, for the warning. */
 	expected: string;
 	valid(value: unknown): boolean;

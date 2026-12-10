@@ -71,7 +71,7 @@ function compilePatterns(value: unknown, path: string, warn: (message: string) =
  * Parses the configuration file content. Every problem produces one warning and falls back to the default of that
  * field only. `text` is undefined when the file does not exist.
  */
-export function parseConfig(text: string | undefined, source: string): { config: RetryConfig; warnings: string[] } {
+function parseConfig(text: string | undefined, source: string): { config: RetryConfig; warnings: string[] } {
 	const config = defaultConfig();
 	const warnings: string[] = [];
 	const warn = (message: string): void => {

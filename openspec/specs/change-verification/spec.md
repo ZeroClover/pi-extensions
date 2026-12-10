@@ -26,6 +26,18 @@ The documented verification for a change SHALL require `pnpm check` and, for beh
 - **WHEN** an agent verifies a source change before opening a pull request
 - **THEN** it runs `pnpm check` and any live checks, and relies on the pull request's CI for the release-impact gate
 
+### Requirement: Pull requests run affected tests and workspace load checks
+
+Pull request CI SHALL always run lint, typecheck, `pnpm change check`, the release-impact gate, the artifact preflight, and the workspace extension load test. When a pull request touches only specific packages or `tools/release/`, CI SHALL scope Vitest to those affected targets plus `tools/release/test/load.test.ts` (and any workspace dependents); when shared tooling, root configuration, or dependencies change, or on default-branch pushes, CI SHALL run the full Vitest suite.
+
+#### Scenario: Single-package pull request
+- **WHEN** a pull request changes only files under `packages/pi-retry/`
+- **THEN** CI runs `pnpm lint`, `pnpm typecheck`, and Vitest on `packages/pi-retry` and `tools/release/test/load.test.ts`
+
+#### Scenario: Shared tooling or root config pull request
+- **WHEN** a pull request changes `tools/e2e/`, `package.json`, `pnpm-lock.yaml`, or Vitest/TypeScript configuration
+- **THEN** CI runs the full Vitest suite across all packages and tools
+
 ### Requirement: Release preparations are verified by review and CI
 
 A release preparation pull request SHALL be verified by the review that `docs/releases.md` prescribes (plan, versions, records, intents, and changelog prose) and by CI. The source-change verification steps (local `pnpm check`, live checks) SHALL NOT be required for it.
@@ -33,7 +45,7 @@ A release preparation pull request SHALL be verified by the review that `docs/re
 #### Scenario: Agent prepares a release
 - **WHEN** an agent applies `pnpm version -r` and opens the preparation pull request
 - **THEN** it reviews the generated files as `docs/releases.md` §2 requires and does not run live extension checks
-- **AND** CI runs `pnpm check` and the artifact preflight on that pull request
+- **AND** CI runs lint, typecheck, the workspace load test (and full tests if shared files changed), and the artifact preflight on that pull request
 
 ### Requirement: Extensions are tested in a real Pi session
 

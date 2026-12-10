@@ -30,7 +30,7 @@ interface ComposedQuery {
  * (`-site:` first, `after:` last) until the 128-character limit holds. Dropped filters are enforced on the results:
  * domains by the search tool, `after:` here.
  */
-export function composeQuery(request: SearchRequest, now: Date): ComposedQuery {
+function composeQuery(request: SearchRequest, now: Date): ComposedQuery {
 	const warnings: string[] = [];
 	let text = request.query.trim();
 	if (text.length > QUERY_LIMIT) {
@@ -74,7 +74,7 @@ export function composeQuery(request: SearchRequest, now: Date): ComposedQuery {
 }
 
 /** Removes the backslash DeepSeek puts before markdown punctuation. */
-export function unescapeMarkdown(text: string): string {
+function unescapeMarkdown(text: string): string {
 	return text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
 

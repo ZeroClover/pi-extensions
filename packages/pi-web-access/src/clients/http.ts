@@ -25,7 +25,7 @@ export function redact(text: string, secrets: readonly string[]): string {
 }
 
 /** The message a JSON error body carries: `error.message`, `error` as text, or `message`. */
-export function bodyMessage(json: unknown, text: string): string {
+function bodyMessage(json: unknown, text: string): string {
 	const body = asRecord(json);
 	const error = field(body, "error");
 	const message =

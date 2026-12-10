@@ -24,9 +24,9 @@ export const BUILTIN_ADAPTERS: Readonly<Record<string, ToolAdapter>> = {
 /** Shells whose `-c` syntax RTK's rewrites are written for. */
 const POSIX_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
-export type SkipReason = "no-command" | "already-rtk" | "non-posix-shell" | "tty";
+type SkipReason = "no-command" | "already-rtk" | "non-posix-shell" | "tty";
 
-export type Target = { kind: "target"; command: string; cwd: string } | { kind: "skip"; reason: SkipReason };
+type Target = { kind: "target"; command: string; cwd: string } | { kind: "skip"; reason: SkipReason };
 
 function shellName(shell: string): string {
 	const base = shell.split(/[\\/]/).pop() ?? shell;

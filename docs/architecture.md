@@ -12,6 +12,7 @@
 ├── .changeset/                    release intents (<id>.md) and ledger (ledger.yaml), written by pnpm
 ├── .github/workflows/             ci.yml (checks, release-impact gate, artifact preflight) and release.yml (publication)
 ├── tools/
+│   ├── ci/                        CI helper scripts (affected-test selection)
 │   ├── e2e/                       end-to-end harness: a real Pi session with a scripted provider and recording UI
 │   └── release/                   release checks and publication tooling: src/ and test/
 ├── .agents/skills/
@@ -22,8 +23,7 @@
 │   └── <name>/                    one Pi package per directory, published as @zeroclover/<name>
 ├── package.json                   workspace root (private): scripts and dev tooling only
 ├── pnpm-workspace.yaml            workspace members, build-script policy, versioning settings
-├── tsconfig.base.json             shared strict compiler options
-├── tsconfig.json                  typecheck entry covering packages/*/{src,test} and tools/*/{src,test}
+├── tsconfig.json                  shared strict compiler options covering packages/*/{src,test} and tools/*/{src,test}
 ├── biome.json                     lint and format rules
 └── vitest.config.ts               test discovery (packages/*/test and tools/*/test), one process per file, timeouts
 ```
@@ -97,7 +97,7 @@ Specs describe current behavior of the thing in their root, so a package's specs
 
 ## Release records
 
-Release state lives in committed files, never in CI: change intents in `.changeset/<id>.md`, each package's `CHANGELOG.md`, and the append-only ledger `.changeset/ledger.yaml` (`"<name>@<version>"` -> released directory and consumed intents). The release workflow publishes exactly the ledger records that a reviewed integration commit adds relative to its first parent, then writes the `<name>@<version>` tag and GitHub Release as output records. `docs/releases.md` has the procedure.
+Release state lives in committed files, never in CI: change intents in `.changeset/<id>.md`, each package's `CHANGELOG.md`, and the append-only ledger `.changeset/ledger.yaml` (`"<name>@<version>"` -> released directory and consumed intents). The release workflow publishes exactly the ledger records that a reviewed integration commit adds relative to its first parent, then writes the `<name>@<version>` tag as an output record. `docs/releases.md` has the procedure.
 
 ## How Pi loads a package
 

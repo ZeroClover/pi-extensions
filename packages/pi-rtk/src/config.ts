@@ -49,7 +49,7 @@ function parseAdapter(
  * adding a tool, replacing a built-in adapter, or (`false`) removing one. Every problem produces one warning and
  * leaves the affected entry at its built-in state. `text` is undefined when the file does not exist.
  */
-export function parseConfig(
+function parseConfig(
 	text: string | undefined,
 	source: string,
 ): { adapters: Map<string, ToolAdapter>; warnings: string[] } {

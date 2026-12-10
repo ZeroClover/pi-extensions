@@ -6,7 +6,7 @@ export interface CommandResult {
 	readonly stderr: string;
 }
 
-export interface CommandOptions {
+interface CommandOptions {
 	readonly cwd?: string | undefined;
 	readonly input?: string | undefined;
 	readonly env?: NodeJS.ProcessEnv | undefined;

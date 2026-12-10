@@ -50,3 +50,15 @@ export function request(pi: Pi, index: number): ProviderRequest {
 	if (!found) throw new Error(`expected request ${index + 1}, the provider received ${pi.provider.requests.length}`);
 	return found;
 }
+
+/** The data of the `pi-retry` session entries. */
+export function records(session: Pi): unknown[] {
+	return session
+		.entries()
+		.flatMap((entry) => (entry.type === "custom" && entry.customType === "pi-retry" ? [entry.data] : []));
+}
+
+/** Milliseconds from the end of the failed request to the start of its retry. */
+export function gap(session: Pi, failedIndex: number): number {
+	return request(session, failedIndex + 1).startedAt - (request(session, failedIndex).endedAt ?? Number.NaN);
+}

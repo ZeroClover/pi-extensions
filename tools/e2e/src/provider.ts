@@ -27,7 +27,7 @@ const API = "scripted";
 const TOKEN = " word";
 
 /** What the script does next inside one response. */
-export type Step =
+type Step =
 	| { kind: "pause"; ms: number }
 	| { kind: "text"; text: string }
 	| { kind: "tokens"; count: number; tokensPerSecond?: number | undefined }
@@ -69,7 +69,7 @@ export interface ProviderRequest {
 	endedAt?: number;
 }
 
-export type Scripted = Response | ((request: ProviderRequest) => Response);
+type Scripted = Response | ((request: ProviderRequest) => Response);
 
 export function pause(ms: number): Step {
 	return { kind: "pause", ms };

@@ -7,6 +7,8 @@ name: Release
 on:
   push:
     branches: [master]
+    paths:
+      - .changeset/ledger.yaml
   workflow_dispatch:
     inputs:
       source_sha:
@@ -78,6 +80,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check out the release commit
+        if: needs.plan.outputs.source_sha != github.sha
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.source_sha }}
@@ -90,17 +93,24 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install the release commit
+        if: needs.plan.outputs.source_sha != github.sha
         working-directory: source
         run: pnpm install --frozen-lockfile
       - name: Check the release commit
+        if: needs.plan.outputs.source_sha != github.sha
         working-directory: source
         run: |
           pnpm check
           pnpm change check
+      - name: Validate change intents and committed versions
+        if: needs.plan.outputs.source_sha == github.sha
+        run: pnpm change check
       - name: Pack, inspect, and load every batch member
+        env:
+          SOURCE_DIR: ${{ needs.plan.outputs.source_sha == github.sha && '.' || 'source' }}
         run: |
           mkdir -p "$RUNNER_TEMP/release-artifacts" "$RUNNER_TEMP/release-work"
-          node tools/release/src/cli.ts verify --source "$SOURCE_SHA" --source-dir source \
+          node tools/release/src/cli.ts verify --source "$SOURCE_SHA" --source-dir "$SOURCE_DIR" \
             --out "$RUNNER_TEMP/release-artifacts" --work-dir "$RUNNER_TEMP/release-work"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -138,7 +148,7 @@ jobs:
         with:
           name: release-batch
           path: ${{ runner.temp }}/release-artifacts
-      - name: Authorize, publish, tag, and announce
+      - name: Authorize, publish, and tag
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

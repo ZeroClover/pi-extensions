@@ -11,7 +11,7 @@ Extensions for [Pi](https://pi.dev), the terminal coding agent. Each extension i
 
 ## Using an extension
 
-Each extension is published independently to npm under `@zeroclover`. Every release creates a Git tag `@zeroclover/<name>@<version>` and a GitHub Release with that version's changelog section; there is no repository-wide version.
+Each extension is published independently to npm under `@zeroclover`. Every release creates a Git tag `@zeroclover/<name>@<version>`; there is no repository-wide version.
 
 Install a published version in user scope (add `--local` for the current project):
 
@@ -42,6 +42,7 @@ Extensions are developed and tested against Pi's latest stable release and do no
 .
 ├── packages/<name>/        one Pi package per directory, published as @zeroclover/<name>
 ├── .changeset/             release intents and the release ledger, written by pnpm change / version
+├── tools/ci/               CI helper scripts (affected-test selection)
 ├── tools/e2e/              end-to-end test harness: a real Pi session with a scripted provider and recording UI
 ├── tools/release/          release checks and publication tooling used by CI, with tests
 ├── .github/workflows/      CI checks and the release workflow
@@ -51,7 +52,7 @@ Extensions are developed and tested against Pi's latest stable release and do no
 ├── .claude/                Claude Code commands and skills for OpenSpec (generated)
 ├── AGENTS.md               rules and index for AI agents; CLAUDE.md is only `@AGENTS.md`
 ├── package.json            workspace root: shared tooling only, no runtime code
-├── tsconfig.base.json      strict TypeScript settings shared by every package
+├── tsconfig.json           strict TypeScript settings and typecheck entry across packages and tools
 └── biome.json              lint and format rules
 ```
 

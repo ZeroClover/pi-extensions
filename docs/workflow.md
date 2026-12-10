@@ -204,7 +204,7 @@ Every source change ends with these, run from the repository root:
 
 2. For behavior the end-to-end scenarios cannot reach (a real model, a real terminal, a third-party extension), run `pnpm exec pi -ne -e ./packages/<name>` interactively or with `--print` and exercise the feature. `pnpm exec pi` runs the workspace's Pi, the current target, with your usual agent directory and credentials; a globally installed `pi` may be another version. State in the final report exactly what was exercised.
 
-CI repeats `pnpm check` on the pull request and also runs `pnpm change check`, the release-impact gate, and the artifact preflight (`docs/releases.md`); there is no need to run those locally. To debug a failing gate, run it on the committed branch: `node tools/release/src/cli.ts coverage --base origin/master --head HEAD`.
+CI runs full `pnpm check` on default-branch pushes. On pull requests it runs `pnpm lint`, `pnpm typecheck`, `pnpm change check`, the release-impact gate, the artifact preflight (`docs/releases.md`), and Vitest scoped to affected packages/tools plus `tools/release/test/load.test.ts` (falling back to full `pnpm test` when shared files change); there is no need to run the release gates locally. To debug a failing gate, run it on the committed branch: `node tools/release/src/cli.ts coverage --base origin/master --head HEAD`.
 
 A release preparation pull request changes no source. It is verified by the review in `docs/releases.md` §2 and by CI, not by this section.
 

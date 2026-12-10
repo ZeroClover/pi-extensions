@@ -3,7 +3,7 @@ import type { RtkController } from "./controller.ts";
 
 export const RTK_USAGE = "Usage: /rtk [on|off] (no argument shows the state)";
 
-export type RtkAction = { kind: "status" } | { kind: "on" } | { kind: "off" } | { kind: "usage" };
+type RtkAction = { kind: "status" } | { kind: "on" } | { kind: "off" } | { kind: "usage" };
 
 export function parseRtkArgs(args: string): RtkAction {
 	switch (args.trim().toLowerCase()) {

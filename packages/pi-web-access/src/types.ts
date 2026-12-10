@@ -14,7 +14,7 @@ export const PROVIDER_TYPES = [
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
 export type Capability = "search" | "fetch";
-export type Extraction = "verbatim" | "model";
+type Extraction = "verbatim" | "model";
 
 /** What the search tool asks an adapter for, after `site:` extraction and normalisation. */
 export interface SearchRequest {
@@ -63,7 +63,7 @@ export interface ProviderFetchResult {
 	warnings: string[];
 }
 
-export interface SearchCapabilities {
+interface SearchCapabilities {
 	/** `soft` when the backend treats domain filters as a preference, so more results are requested. */
 	domains: "hard" | "soft";
 	/** The most results one request may ask for; 0 when the backend takes no count. */
@@ -93,7 +93,7 @@ export interface WebProvider {
 	runFetch(request: FetchRequest, run: RunContext): Promise<ProviderFetchResult>;
 }
 
-export type AttemptOutcome = "ok" | "empty" | "error" | "skipped";
+type AttemptOutcome = "ok" | "empty" | "error" | "skipped";
 export const ATTEMPT_OUTCOMES = ["ok", "empty", "error", "skipped"] as const;
 
 export type Attempt = {

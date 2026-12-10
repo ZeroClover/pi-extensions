@@ -12,7 +12,7 @@ export interface RtkRun {
 }
 
 /** What `rtk rewrite <command>` decided for one command. */
-export type RewriteOutcome =
+type RewriteOutcome =
 	| { kind: "rewrite"; command: string }
 	| { kind: "unchanged" }
 	| { kind: "block"; reason: string }

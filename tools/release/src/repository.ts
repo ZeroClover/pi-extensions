@@ -17,7 +17,7 @@ import { consumedBy, LEDGER_PATH, type Ledger, parseLedger } from "./ledger.ts";
 import { PACKAGES_DIR, type PluginManifest, parseManifest, pluginDir, pluginDirName } from "./manifest.ts";
 
 /** What a commit does to the release records relative to its first parent. */
-export type ReleaseBatch =
+type ReleaseBatch =
 	| {
 			readonly kind: "release";
 			readonly source: string;

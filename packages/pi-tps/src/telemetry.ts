@@ -211,7 +211,7 @@ function parseModelRef(value: unknown): ModelRef | undefined {
 }
 
 /** Validates one request record. Malformed shapes yield `undefined`. */
-export function parseRequestRecord(data: unknown): RequestRecord | undefined {
+function parseRequestRecord(data: unknown): RequestRecord | undefined {
 	if (!isRecord(data)) return undefined;
 	const {
 		outcome,

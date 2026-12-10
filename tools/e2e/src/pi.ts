@@ -49,7 +49,7 @@ export interface StartOptions {
 }
 
 /** Payloads seen on the shared event bus, by channel. */
-export interface EventLog {
+interface EventLog {
 	/** Every payload emitted on `channel` since the session started. */
 	collect(channel: string): unknown[];
 	/** Emits on the current session's bus, as another extension would. */

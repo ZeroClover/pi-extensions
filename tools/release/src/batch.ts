@@ -40,14 +40,14 @@ export interface WithdrawnRecord extends ReleaseKey {
 	readonly record: LedgerRecord;
 }
 
-export type Transition =
+type Transition =
 	| { readonly kind: "unchanged" }
 	| { readonly kind: "release"; readonly members: readonly BatchMember[] }
 	| { readonly kind: "withdrawal"; readonly removed: readonly WithdrawnRecord[] };
 
-export type EndpointResult = { readonly kind: "no-op"; readonly reason: string } | { readonly kind: "changed" };
+type EndpointResult = { readonly kind: "no-op"; readonly reason: string } | { readonly kind: "changed" };
 
-export interface PushUpdate {
+interface PushUpdate {
 	readonly before: string;
 	readonly after: string;
 	readonly forced: boolean;
@@ -62,7 +62,7 @@ export interface PullRequest {
 }
 
 /** Evidence read at the release commit (manifest, changelog) and its first parent (intents, ledger). */
-export interface MemberEvidence {
+interface MemberEvidence {
 	readonly manifest: PluginManifest | undefined;
 	readonly changelog: string | undefined;
 	readonly parentIntents: ReadonlyMap<string, ChangeIntent | undefined>;
@@ -71,7 +71,7 @@ export interface MemberEvidence {
 }
 
 /** Evidence read at a withdrawal commit for one removed record. */
-export interface WithdrawalEvidence {
+interface WithdrawalEvidence {
 	readonly ledger: Ledger;
 	readonly manifest: PluginManifest | undefined;
 	readonly changelog: string | undefined;

@@ -27,7 +27,7 @@ function chunkEnd(text: string, length: number): number {
  * followed by `n` is a word, not a number). An open segment longer than {@link ESTIMATOR_MAX_OPEN_CHARS} is committed
  * in pieces of {@link ESTIMATOR_COMMIT_CHARS}, each estimated on its own, which bounds the work per delta.
  */
-export class StreamEstimator {
+class StreamEstimator {
 	private open = "";
 	private committed = 0;
 	private total = 0;

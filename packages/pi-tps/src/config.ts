@@ -8,12 +8,12 @@ export const CONFIG_FILE_NAME = "pi-tps.json";
 /** A Pi theme colour token, following the active theme, or a fixed hex colour. */
 export type ColorSpec = { kind: "token"; token: ThemeColor } | { kind: "hex"; hex: string };
 
-export interface Threshold {
+interface Threshold {
 	min: number;
 	color: ColorSpec;
 }
 
-export interface AnimationConfig {
+interface AnimationConfig {
 	enabled: boolean;
 	intervalMs: number;
 	frames: string[];
@@ -33,7 +33,7 @@ const LEVEL = {
  * How a live TPS or TTFT is coloured: `relative` by the live value as a percentage of the model's average (TTFT as
  * average over live), `absolute` by the value itself (TPS in tokens per second, TTFT in seconds).
  */
-export type ColorMode = "relative" | "absolute";
+type ColorMode = "relative" | "absolute";
 
 export interface MetricSettings {
 	mode: ColorMode;
@@ -43,13 +43,13 @@ export interface MetricSettings {
 	absolute: Threshold[];
 }
 
-export type Metric = "tps" | "ttft";
+type Metric = "tps" | "ttft";
 
 /** Colour settings of both live metrics. */
 export type MetricConfig = Record<Metric, MetricSettings>;
 
 /** The match rule of an override key. */
-export interface OverrideRule {
+interface OverrideRule {
 	key: string;
 	level: number;
 	/** Literal characters of the model pattern; more literals means fewer wildcard-matched characters. */
@@ -59,7 +59,7 @@ export interface OverrideRule {
 	model: RegExp;
 }
 
-export interface Override extends OverrideRule {
+interface Override extends OverrideRule {
 	/** The settings this override sets; every other leaf comes from the top level. */
 	metrics: Partial<Record<Metric, Partial<MetricSettings>>>;
 }
@@ -80,7 +80,7 @@ export interface TpsConfig extends MetricConfig {
 	overrides: Override[];
 }
 
-export const DEFAULT_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const DEFAULT_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // A Record keyed by the union makes the compiler reject this table when Pi adds or removes a token.
 const THEME_COLORS: Record<ThemeColor, true> = {
@@ -141,7 +141,7 @@ function isThemeColor(value: string): value is ThemeColor {
 
 const HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
 
-export function parseColorSpec(value: unknown): ColorSpec | undefined {
+function parseColorSpec(value: unknown): ColorSpec | undefined {
 	if (typeof value !== "string") return undefined;
 	if (isThemeColor(value)) return { kind: "token", token: value };
 	if (HEX_COLOR.test(value)) return { kind: "hex", hex: value };
@@ -150,13 +150,13 @@ export function parseColorSpec(value: unknown): ColorSpec | undefined {
 
 const token = (name: ThemeColor): ColorSpec => ({ kind: "token", token: name });
 
-export const DEFAULT_SEPARATOR = " | ";
+const DEFAULT_SEPARATOR = " | ";
 
 function thresholdList(...entries: [number, ThemeColor][]): Threshold[] {
 	return entries.map(([min, color]) => ({ min, color: token(color) }));
 }
 
-export function defaultConfig(): TpsConfig {
+function defaultConfig(): TpsConfig {
 	return {
 		enabled: true,
 		persist: true,
@@ -220,12 +220,12 @@ function escapeRegExp(text: string): string {
 }
 
 /** Compiles a `*` glob into an anchored, case-insensitive pattern. */
-export function compileGlob(pattern: string): RegExp {
+function compileGlob(pattern: string): RegExp {
 	return new RegExp(`^${pattern.split("*").map(escapeRegExp).join(".*")}$`, "i");
 }
 
 /** Parses an override key into its match rule, or returns a reason why it is invalid. */
-export function parseOverrideKey(key: string): OverrideRule | string {
+function parseOverrideKey(key: string): OverrideRule | string {
 	const slash = key.indexOf("/");
 	let provider: string | undefined;
 	let model = key;

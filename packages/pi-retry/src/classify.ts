@@ -19,14 +19,14 @@ export interface Capture {
 	headers: Readonly<Record<string, string>>;
 }
 
-export interface FailureInput {
+interface FailureInput {
 	/** The failed assistant message: its error text, provider and diagnostics. */
 	message: AssistantMessage;
 	/** The failed request's error response, when the capture gate attributed one to it. */
 	capture?: Capture | undefined;
 }
 
-export interface ClassifyOptions {
+interface ClassifyOptions {
 	patterns: RetryPatterns;
 	maxRetryAfterMs: number;
 	now: number;
@@ -78,7 +78,7 @@ function statusFromDiagnostics(diagnostics: readonly AssistantMessageDiagnostic[
 }
 
 /** The status the classifier works with: captured (errors only), then diagnostics, then the guarded text match. */
-export function recogniseStatus(
+function recogniseStatus(
 	text: string,
 	diagnostics: readonly AssistantMessageDiagnostic[],
 	capture: Capture | undefined,
@@ -103,7 +103,7 @@ function stringValue(value: unknown): string | undefined {
  * Diagnostic codes and types that Pi may leave out of the rendered text: Bedrock's `details.errorCode`, pi-messages'
  * parsed `details.error.code` / `details.error.type`, and the thrown exception's `error.code`.
  */
-export function diagnosticValues(diagnostics: readonly AssistantMessageDiagnostic[]): string[] {
+function diagnosticValues(diagnostics: readonly AssistantMessageDiagnostic[]): string[] {
 	const values: (string | undefined)[] = [];
 	for (const diagnostic of diagnostics) {
 		const { errorCode, error } = diagnostic.details ?? {};

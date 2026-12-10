@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { RtkRun } from "./outcome.ts";
 
-export interface RunOptions {
+interface RunOptions {
 	cwd?: string;
 	signal?: AbortSignal;
 	timeoutMs: number;

@@ -1,12 +1,12 @@
 import { bumpFor, type ChangeIntent } from "./intents.ts";
 import { isPublishedPath, type PluginManifest, pluginDir, pluginName } from "./manifest.ts";
 
-export interface PluginAtHead {
+interface PluginAtHead {
 	readonly dirName: string;
 	readonly manifest: PluginManifest;
 }
 
-export interface CoverageInput {
+interface CoverageInput {
 	/** Repository paths changed between the merge base and the pull request head. */
 	readonly changedPaths: readonly string[];
 	/** Plugins that exist at the head. */

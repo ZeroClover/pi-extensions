@@ -17,7 +17,7 @@ import { enumOption, locationOption, type ProviderDefinition, stringOption, user
 const SEARCH_INSTRUCTIONS =
 	"Search the web for the user's query and answer concisely from the results, citing every source you use.";
 
-export function openInstruction(url: string): string {
+function openInstruction(url: string): string {
 	return `Open the page ${url} with the web search tool and reply with its complete text verbatim, as markdown. Do not summarize, shorten, translate, or add commentary.`;
 }
 

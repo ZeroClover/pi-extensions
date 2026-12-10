@@ -25,7 +25,7 @@ afterAll(async () => {
 });
 
 describe("workspace extensions", () => {
-	it.each(PACKAGES)("packages/%s loads in Pi", { timeout: 60_000 }, async (dirName) => {
+	it.concurrent.each(PACKAGES)("packages/%s loads in Pi", { timeout: 60_000 }, async (dirName) => {
 		const ctx = { run: runCommand, workDir, hostBin: join(ROOT, "node_modules/.bin/pi") };
 		await expect(loadCommands(ctx, join(ROOT, "packages", dirName), workDir)).resolves.toBeInstanceOf(Array);
 	});

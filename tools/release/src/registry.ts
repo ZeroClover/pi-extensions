@@ -2,12 +2,12 @@ import { errorMessage, field, isRecord, ReleaseError } from "./errors.ts";
 
 export const NPM_REGISTRY = "https://registry.npmjs.org";
 
-export interface HttpResponse {
+interface HttpResponse {
 	readonly status: number;
 	readonly body: string;
 }
 
-export type Http = (url: string, method: "GET" | "HEAD") => Promise<HttpResponse>;
+type Http = (url: string, method: "GET" | "HEAD") => Promise<HttpResponse>;
 
 export const fetchHttp: Http = async (url, method) => {
 	const response = await fetch(url, {

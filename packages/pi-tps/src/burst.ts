@@ -14,7 +14,7 @@ import type { BurstReason } from "./telemetry.ts";
  * and whether each lies in the backlog window that opens its output phase (none when absent). Thinking deltas are
  * left out: a summary arrives in a few chunks at the provider's cadence, which is no evidence of buffering.
  */
-export interface DeltaTimeline {
+interface DeltaTimeline {
 	readonly at: readonly number[];
 	readonly tokens: readonly number[];
 	readonly backlog?: readonly boolean[];
@@ -24,7 +24,7 @@ export interface DeltaTimeline {
  * Number of arrival batches. Pi parses every stream event of one network read in the same tick, so deltas less
  * than {@link BURST_BATCH_GAP_MS} apart are one delivery, however many events they are.
  */
-export function countBatches(at: readonly number[]): number {
+function countBatches(at: readonly number[]): number {
 	let batches = 0;
 	let previous: number | undefined;
 	for (const time of at) {
@@ -39,7 +39,7 @@ export function countBatches(at: readonly number[]): number {
  * phase-opening backlog, which were generated before the phase's first delta; the total keeps them, so leaving them
  * out can only lower the share.
  */
-export function largestClusterShare(timeline: DeltaTimeline): number {
+function largestClusterShare(timeline: DeltaTimeline): number {
 	const { at, tokens, backlog = [] } = timeline;
 	const total = tokens.reduce((sum, value) => sum + value, 0);
 	if (total <= 0) return 0;

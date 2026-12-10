@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type Pi, reply, startPi, tokens } from "../../../tools/e2e/src/index.ts";
+import { type Pi, reply, startPi, tokens, waitFor } from "../../../tools/e2e/src/index.ts";
 import { streaming } from "./fixtures.ts";
 
 const WORKER = join(import.meta.dirname, "calibration-worker.ts");
@@ -80,9 +80,20 @@ describe("calibration", () => {
 	it("keeps every sample when two Pi processes calibrate at the same time", async () => {
 		const count = 10;
 		const run = promisify(execFile);
-		// Both workers start their requests at the same moment, after their sessions have started.
-		const startAt = String(Date.now() + 3000);
-		await Promise.all([1, 2].map(() => run(process.execPath, [WORKER, agentDir, String(count), startAt])));
+		const barrierDir = await mkdtemp(join(tmpdir(), "pi-tps-barrier-"));
+		try {
+			// Both workers start their requests at the same moment, right after their sessions finish starting.
+			const workers = Promise.all(
+				["1", "2"].map((id) => run(process.execPath, [WORKER, agentDir, String(count), barrierDir, id])),
+			);
+			await waitFor("both calibration workers to finish starting", () => {
+				return existsSync(join(barrierDir, "ready-1")) && existsSync(join(barrierDir, "ready-2"));
+			});
+			await writeFile(join(barrierDir, "go"), "");
+			await workers;
+		} finally {
+			await rm(barrierDir, { recursive: true, force: true });
+		}
 		expect((await newestOutputRatio())?.samples).toBe(2 * count);
 	});
 

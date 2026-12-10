@@ -66,9 +66,13 @@ A reviewed preparation PR SHALL land through one Squash or Merge integration com
 
 ### Requirement: Proven release no-ops do not fail publication checks
 
-Automatic publication SHALL compare ledger records at both push endpoints before deciding that no release work exists. Identical records SHALL skip publication successfully while quality checks continue. A tip-only empty batch MUST NOT hide an earlier preparation in the same push. Missing history or invalid data MUST NOT be treated as empty state. Endpoint comparison MUST NOT select a publication batch across the push range.
+Automatic publication SHALL trigger on default-branch pushes that touch `.changeset/ledger.yaml` and compare ledger records at both push endpoints before deciding that no release work exists. Identical records SHALL skip publication successfully while quality checks continue in `ci.yml`. A tip-only empty batch MUST NOT hide an earlier preparation in the same push. Missing history or invalid data MUST NOT be treated as empty state. Endpoint comparison MUST NOT select a publication batch across the push range.
 
-#### Scenario: Documentation-only push
+#### Scenario: Non-release default-branch push
+- **WHEN** a push to the default branch does not touch `.changeset/ledger.yaml` (such as docs, source, or pending intents)
+- **THEN** the release workflow is not triggered, while `ci.yml` still runs full quality checks on the push
+
+#### Scenario: Formatting-only ledger push
 - **WHEN** both push endpoint trees are readable and their parsed ledger records are identical
 - **THEN** publication reports no work without failing its boundary guard, even if the update was not a supported release integration
 - **AND** normal quality checks and repository protection policy are not waived
@@ -103,15 +107,15 @@ Release prose SHALL originate in manually authored change summaries and the comm
 
 #### Scenario: Commit message is unrelated to release prose
 - **WHEN** a release commit has a generic commit message and reviewed user-facing changelog text
-- **THEN** the GitHub Release body uses the changelog text and no generated commit list
+- **THEN** preflight verifies the packed changelog section against that committed text and generates no commit list
 
 #### Scenario: Duplicate version sections
 - **WHEN** a selected package has two changelog sections for its release version
-- **THEN** batch preflight stops before any member is uploaded or announced
+- **THEN** batch preflight stops before any member is uploaded or tagged
 
 ### Requirement: Tags record package versions after publication
 
-After registry availability is confirmed, CI SHALL create a Git tag named <full-npm-name>@<version> at the release commit and a package-specific GitHub Release. Tags SHALL be output records, not publication triggers or a shared monorepo version. Existing tags MUST NOT be force-moved.
+After registry availability is confirmed, CI SHALL create a Git tag named <full-npm-name>@<version> at the release commit. Tags SHALL be output records, not publication triggers or a shared monorepo version. Existing tags MUST NOT be force-moved.
 
 #### Scenario: Two tags identify one source snapshot
 - **WHEN** @zeroclover/pi-a@0.1.2 and @zeroclover/pi-b@2.1.3 are published from one preparation commit
@@ -133,7 +137,7 @@ For plugin source, runtime manifest/dependency, or declared-resource changes, PR
 
 ### Requirement: Validate the actual installable package
 
-Publication SHALL complete quality, notes, and actual tarball/load preflight for the whole batch before any upload attempt. Artifacts SHALL include declared resources, publication metadata, and changelogs, exclude development-only files, and load in Pi outside the workspace with declared runtime dependencies installed. Host-provided Pi packages SHALL remain peer dependencies.
+Publication SHALL complete quality, notes, and actual tarball/load preflight for the whole batch before any upload attempt. When the release commit equals the workflow checkout (`source_sha == github.sha`), verification MAY reuse the single checkout and rely on the required `Check` workflow for `pnpm check` while running `pnpm change check` and packing/loading; when recovering an older commit (`source_sha != github.sha`), verification SHALL check out that commit, install its dependencies, and run `pnpm check` and `pnpm change check` on it. Artifacts SHALL include declared resources, publication metadata, and changelogs, exclude development-only files, and load in Pi outside the workspace with declared runtime dependencies installed. Host-provided Pi packages SHALL remain peer dependencies.
 
 #### Scenario: A workspace-only dependency masks a missing declaration
 - **WHEN** a package works in the workspace but its isolated packed installation fails to load
@@ -157,16 +161,16 @@ Pull request validation SHALL run the same read-only tarball/load preflight as p
 
 ### Requirement: Retry the original batch without new version decisions
 
-A retry SHALL use the original prepared batch and commit, skip uploading exact versions already on the registry, and create missing announcements from the committed notes. Only genuine not-found responses SHALL count as absence; other lookup failures SHALL stop execution. Retries MUST NOT bump versions, force-overwrite packages, or silently edit existing release prose.
+A retry SHALL use the original prepared batch and commit, skip uploading exact versions already on the registry, and create missing tags at the release commit. Only genuine not-found responses SHALL count as absence; other lookup failures SHALL stop execution. Retries MUST NOT bump versions, force-overwrite packages, or silently edit existing release prose.
 
-#### Scenario: Upload succeeded but announcement failed
-- **WHEN** a rerun sees the original package version already available and its GitHub Release absent
-- **THEN** it skips the upload and creates the missing tag/release from the original commit and notes
+#### Scenario: Upload succeeded but tagging failed
+- **WHEN** a rerun sees the original package version already available and its Git tag absent
+- **THEN** it skips the upload and creates the missing tag at the original commit
 - **AND** it considers the original batch, not only packages newly uploaded by this rerun
 
-#### Scenario: Default branch advances before announcement retry
-- **WHEN** upload from X succeeded but its announcement failed and the default branch later advances to Y
-- **THEN** retry still uses X, its first-parent baseline, and its notes
+#### Scenario: Default branch advances before tag retry
+- **WHEN** upload from X succeeded but its tag failed and the default branch later advances to Y
+- **THEN** retry still uses X, its first-parent baseline, and its changelogs
 - **AND** it never creates the missing package tag at Y merely because the ledger still contains that version
 
 #### Scenario: Lookup is unavailable
@@ -193,11 +197,11 @@ The procedure SHALL permit a reviewed forward revert-and-redo only for a preflig
 
 ### Requirement: A withdrawn preparation cannot regain publishing authority
 
-Every publishing entry point SHALL mechanically verify that all original batch records remain present and unchanged through current default-branch integration history. Removal or mutation SHALL invalidate that original preparation even if the same records reappear. The check SHALL use freshly fetched state under publication serialization before uploads or announcements; unavailable evidence MUST stop the whole batch. Validation MUST NOT change the publication source SHA.
+Every publishing entry point SHALL mechanically verify that all original batch records remain present and unchanged through current default-branch integration history. Removal or mutation SHALL invalidate that original preparation even if the same records reappear. The check SHALL use freshly fetched state under publication serialization before uploads or tagging; unavailable evidence MUST stop the whole batch. Validation MUST NOT change the publication source SHA.
 
 #### Scenario: Removed records block all entry points
 - **WHEN** preparation X is withdrawn and its batch records removed
-- **THEN** delayed automatic publication, original-run retry, and manual recovery for X all fail before uploading or creating announcements
+- **THEN** delayed automatic publication, original-run retry, and manual recovery for X all fail before uploading or creating tags
 
 #### Scenario: The same version is prepared again
 - **WHEN** X prepares A@0.1.0, R withdraws X, and Y prepares A@0.1.0 again with even identical ledger contents
@@ -220,7 +224,7 @@ Recovery SHALL accept only the original release integration SHA, derive its firs
 #### Scenario: Partial publication outlives the rerun window
 - **WHEN** A was published from X, B remains missing, and the original workflow can no longer be rerun
 - **THEN** recovery for X derives the same A/B batch from X's first parent, skips available A, and publishes missing B after preflight
-- **AND** it completes missing announcements from X rather than assuming a GitHub Release command can upload B to npm
+- **AND** it creates missing tags from X for the original batch
 
 #### Scenario: Dispatch runs on a newer workflow revision
 - **WHEN** recovery is dispatched from the trusted default-branch workflow for an older authorized preparation
@@ -232,7 +236,7 @@ Recovery SHALL accept only the original release integration SHA, derive its firs
 
 ### Requirement: Gate publication on availability and credentials
 
-Only the publication job SHALL receive publishing authority. Publication SHALL be serialized without cancelling an active upload, use bounded availability checks, and announce success only after the exact registry version and tarball are available. Missing owner setup SHALL block upload. These controls MUST NOT require a custom remote-artifact recovery database.
+Only the publication job SHALL receive publishing authority. Publication SHALL be serialized without cancelling an active upload, use bounded availability checks, and confirm success only after the exact registry version and tarball are available. Missing owner setup SHALL block upload. These controls MUST NOT require a custom remote-artifact recovery database.
 
 #### Scenario: Upload accepted but not yet installable
 - **WHEN** the native availability wait times out after registry acceptance

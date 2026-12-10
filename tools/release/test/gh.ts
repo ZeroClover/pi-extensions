@@ -16,18 +16,15 @@ export interface GhState {
 	pulls: Record<string, PullJson[]>;
 	/** Tag name -> commit. */
 	tags: Record<string, string>;
-	/** Tag name -> the release created for it. */
-	releases: Record<string, { title: string; notes: string }>;
-	/** Call names that fail once, then succeed: `pulls <sha>`, `tag <tag>`, `create-tag <tag>`, `release <tag>`, `release-create <tag>`. */
+	/** Call names that fail once, then succeed: `pulls <sha>`, `tag <tag>`, `create-tag <tag>`. */
 	failOnce: string[];
 	/** Every call in order, by the same names. */
 	calls: string[];
 }
 
 /**
- * A `gh` executable for `src/github.ts`: `gh api --include` for commit pulls, tag refs, tag creation,
- * and release lookup, and `gh release create`, which refuses an unknown tag as `--verify-tag` does.
- * It runs under Node from a temporary directory; the repository holds no JavaScript sources.
+ * A `gh` executable for `src/github.ts`: `gh api --include` for commit pulls, tag refs, and tag
+ * creation. It runs under Node from a temporary directory; the repository holds no JavaScript sources.
  */
 const SCRIPT = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
@@ -86,27 +83,7 @@ if (args[0] === "api") {
 		state.tags[tag] = fields.sha;
 		respond(201, { ref: fields.ref, object: { type: "commit", sha: fields.sha } });
 	}
-	if ((match = /^releases\/tags\/(.+)$/.exec(rest))) {
-		const tag = decodeURIComponent(match[1]);
-		call("release " + tag);
-		if (state.releases[tag] === undefined) respond(404, { message: "Not Found" });
-		respond(200, { tag_name: tag });
-	}
 	respond(404, { message: "Not Found" });
-}
-if (args[0] === "release" && args[1] === "create") {
-	const tag = args[2];
-	const option = (name) => {
-		const index = args.indexOf(name);
-		return index < 0 ? undefined : args[index + 1];
-	};
-	call("release-create " + tag);
-	if (option("--repo") !== state.repo) fail("gh stub: unexpected --repo " + option("--repo"));
-	if (args.includes("--verify-tag") && state.tags[tag] === undefined) fail("tag " + tag + " doesn't exist in the repo");
-	if (state.releases[tag] !== undefined) fail("a release with the same tag name already exists: " + tag);
-	state.releases[tag] = { title: option("--title"), notes: fs.readFileSync(option("--notes-file"), "utf8") };
-	save();
-	process.exit(0);
 }
 fail("gh stub: unsupported call: " + args.join(" "));
 `;
@@ -122,7 +99,7 @@ export class GhStub {
 	static async create(bin: string, repo: string): Promise<GhStub> {
 		await writeFile(join(bin, "gh"), SCRIPT, { mode: 0o755 });
 		const stub = new GhStub(join(bin, "gh-state.json"));
-		await stub.write({ repo, pulls: {}, tags: {}, releases: {}, failOnce: [], calls: [] });
+		await stub.write({ repo, pulls: {}, tags: {}, failOnce: [], calls: [] });
 		return stub;
 	}
 

@@ -14,23 +14,23 @@ import { createDeltaEstimator, type DeltaEstimator, type StreamKind } from "./es
 import type { LiveSnapshot, ModelRef, RequestRecord, ThinkingKind } from "./telemetry.ts";
 
 /** Live figures of the request in flight; the caller adds the serving model's averages. */
-export type LiveFigures = Omit<LiveSnapshot, "average">;
+type LiveFigures = Omit<LiveSnapshot, "average">;
 
 /** The model serving a request and its calibration ratios (a kind is absent while it is not calibrated). */
-export interface RequestIdentity {
+interface RequestIdentity {
 	provider: string;
 	model: string;
 	ratios: CalibrationRatios;
 }
 
 /** What is known when a request is sent. */
-export interface RequestContext extends RequestIdentity {
+interface RequestContext extends RequestIdentity {
 	/** Wall-clock milliseconds, stored in the record for display and persistence. */
 	wallTime: number;
 }
 
 /** The subset of Pi's `AssistantMessage` that settlement reads. */
-export interface EndInput {
+interface EndInput {
 	stopReason: string;
 	provider: string;
 	model: string;
@@ -47,24 +47,24 @@ export interface EndInput {
 }
 
 /** Calibration samples a settled request yields, per token kind. */
-export interface CalibrationSamples {
+interface CalibrationSamples {
 	output?: CalibrationSample;
 	thinking?: CalibrationSample;
 }
 
-export type EndOutcome =
+type EndOutcome =
 	| { kind: "ignored" }
 	| { kind: "errored" }
 	| { kind: "recorded"; record: RequestRecord; calibration: CalibrationSamples };
 
 /** The fields of Pi's `AssistantMessageEvent` that phase tracking reads. */
-export interface AssistantEventLike {
+interface AssistantEventLike {
 	type: string;
 	delta?: string;
 }
 
 /** Normalised stream events: the boundaries of thinking blocks, the start of an output block, and content. */
-export type PhaseEvent =
+type PhaseEvent =
 	| { type: "thinking_start" }
 	| { type: "thinking_end" }
 	| { type: "output_start" }
@@ -98,7 +98,7 @@ export function phaseEvent(event: AssistantEventLike): PhaseEvent | undefined {
 	}
 }
 
-export type Kind = "thinking" | "output";
+type Kind = "thinking" | "output";
 
 /**
  * Arrivals of one request for the live window: arrival time, arriving raw tokens, kind, whether the arrival is
@@ -106,7 +106,7 @@ export type Kind = "thinking" | "output";
  * and the end of the backlog window it lies in. An uncounted arrival is an anchor and opens a backlog window of
  * {@link BACKLOG_WINDOW_MS}; the counted arrivals after it keep the anchor's floor.
  */
-export interface LiveTimeline {
+interface LiveTimeline {
 	readonly at: readonly number[];
 	readonly tokens: readonly number[];
 	readonly kinds: readonly Kind[];
@@ -115,7 +115,7 @@ export interface LiveTimeline {
 }
 
 /** Calibrated tokens and counted time inside a window. */
-export interface WindowFigures {
+interface WindowFigures {
 	tokens: number;
 	ms: number;
 }
@@ -125,11 +125,7 @@ export interface WindowFigures {
  * interval straddling the window edge or its floor contributes the share of its tokens that matches the share of its
  * duration after both. Arrivals are scanned from the newest, so the cost is the number of arrivals in the window.
  */
-export function windowFigures(
-	timeline: LiveTimeline,
-	windowStart: number,
-	factor: (kind: Kind) => number,
-): WindowFigures {
+function windowFigures(timeline: LiveTimeline, windowStart: number, factor: (kind: Kind) => number): WindowFigures {
 	const figures: WindowFigures = { tokens: 0, ms: 0 };
 	for (let i = timeline.at.length - 1; i > 0; i--) {
 		const to = timeline.at[i] ?? 0;

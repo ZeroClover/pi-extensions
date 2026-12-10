@@ -6,7 +6,7 @@ import { PROVIDER_TYPES, type ProviderEntry, type ProviderType } from "./types.t
 
 export const CONFIG_FILE_NAME = "pi-web-access.json";
 
-export interface SiteRule {
+interface SiteRule {
 	name: string;
 	sites: string[];
 	search?: string[];
@@ -21,7 +21,7 @@ export interface WebAccessConfig {
 	rules: SiteRule[];
 }
 
-export interface LoadedConfig {
+interface LoadedConfig {
 	config: WebAccessConfig;
 	warnings: string[];
 	/** Whether the file exists. */
@@ -186,7 +186,7 @@ function parseRule(
 }
 
 /** Parses the file content; every problem yields one warning and drops or defaults only what it concerns. */
-export function parseConfig(
+function parseConfig(
 	text: string,
 	source: string,
 	definitions: Record<ProviderType, ProviderDefinition>,

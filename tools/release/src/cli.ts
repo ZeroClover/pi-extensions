@@ -118,7 +118,7 @@ function formatReports(reports: readonly MemberReport[]): string {
 	return reports
 		.map(
 			(report) =>
-				`| \`${report.key}\` | ${report.upload} | ${report.tag} | ${report.release} | ${report.problems.join("; ").replaceAll("|", "\\|")} |`,
+				`| \`${report.key}\` | ${report.upload} | ${report.tag} | ${report.problems.join("; ").replaceAll("|", "\\|")} |`,
 		)
 		.join("\n");
 }
@@ -245,14 +245,12 @@ async function main(argv: readonly string[]): Promise<number> {
 					const accepted = log.includes("ERR_PNPM_PUBLISH_AVAILABILITY_TIMEOUT");
 					throw new ReleaseError(
 						accepted
-							? "the registry accepted the upload but it is not installable yet; do not upload again: rerun this workflow later to confirm availability and announce"
+							? "the registry accepted the upload but it is not installable yet; do not upload again: rerun this workflow later to confirm availability and create the tag"
 							: `pnpm publish failed: ${log.trim().slice(-2000)}`,
 					);
 				},
 				tagTarget: (tag) => github.tagTarget(tag),
 				createTag: (tag, sha) => github.createTag(tag, sha),
-				releaseExists: (tag) => github.releaseExists(tag),
-				createRelease: (tag, notes) => github.createRelease(tag, notes),
 			};
 			const { authorization, reports } = await publishRelease(repo, effects, {
 				sourceSha: required(values, "source"),
@@ -260,7 +258,7 @@ async function main(argv: readonly string[]): Promise<number> {
 				remote: required(values, "remote"),
 				artifactsDir: resolve(required(values, "artifacts")),
 			});
-			const table = `| package | upload | tag | release | problems |\n|---|---|---|---|---|\n${formatReports(reports)}`;
+			const table = `| package | upload | tag | problems |\n|---|---|---|---|\n${formatReports(reports)}`;
 			write(
 				`source ${authorization.source}, first parent ${authorization.parent}, authorization head ${authorization.head}\n${table}`,
 			);

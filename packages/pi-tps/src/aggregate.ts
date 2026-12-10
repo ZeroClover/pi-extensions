@@ -7,7 +7,7 @@ import {
 } from "./telemetry.ts";
 
 /** The fields of a session entry that reconstruction reads. */
-export interface EntryLike {
+interface EntryLike {
 	type: string;
 	customType?: string;
 	data?: unknown;

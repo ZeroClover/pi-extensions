@@ -4,13 +4,13 @@ import { ProviderError, type RunContext } from "../types.ts";
 import { postJson, statusError } from "./http.ts";
 
 /** A Messages API response: its content blocks and usage. */
-export interface MessagesResult {
+interface MessagesResult {
 	content: JsonRecord[];
 	usage: JsonRecord | undefined;
 }
 
 /** `<root>/v1/messages`, where the root is the base URL without a trailing `/v1`. */
-export function messagesUrl(baseUrl: string): string {
+function messagesUrl(baseUrl: string): string {
 	return `${baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "")}/v1/messages`;
 }
 

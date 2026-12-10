@@ -21,7 +21,7 @@ export const LAYERING_NOTICE =
 export const CANCELLED_NOTICE = "pi-retry: retry cancelled";
 
 /** The machine-readable session record of one retry. */
-export interface RetryRecord {
+interface RetryRecord {
 	attempt: number;
 	category: string;
 	reason: string;
@@ -32,7 +32,7 @@ export interface RetryRecord {
 	outcome: "scheduled" | "cancelled";
 }
 
-export interface WaitingState {
+interface WaitingState {
 	attempt: number;
 	endsAt: number;
 	reason: string;
@@ -43,7 +43,7 @@ export interface WaitingState {
 type Level = "info" | "warning" | "error";
 
 /** What the settlement handler needs from Pi, so the controller is testable without a session. */
-export interface SettleEnvironment {
+interface SettleEnvironment {
 	notify(message: string, level: Level): void;
 	setStatus(text: string | undefined): void;
 	hasPendingMessages(): boolean;
@@ -55,7 +55,7 @@ export interface SettleEnvironment {
 	random: Random;
 }
 
-export interface ControllerHooks {
+interface ControllerHooks {
 	/** Appends a session entry outside model context (`pi.appendEntry`). */
 	appendRecord(record: RetryRecord): void;
 }
@@ -71,7 +71,7 @@ function isFailedAssistant(message: ProjectedMessage | undefined): message is As
  * model context and whose last contribution is an error assistant message. An entry an earlier handler already omitted
  * contributes nothing and is skipped.
  */
-export function findFailedEntry(
+function findFailedEntry(
 	entries: readonly ProjectedSessionEntry[],
 ): { targetId: string; message: AssistantMessage } | undefined {
 	for (let index = entries.length - 1; index >= 0; index--) {

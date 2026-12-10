@@ -4,9 +4,9 @@ import { siteMatchesSite, siteMatchesUrl } from "./sites.ts";
 import { type Attempt, type Capability, type ProviderEntry, ProviderError, ProviderSkip } from "./types.ts";
 
 /** What a call targets: the domain entries of a search, or the URL of a fetch. */
-export type Target = { capability: "search"; domains: readonly string[] } | { capability: "fetch"; url: URL };
+type Target = { capability: "search"; domains: readonly string[] } | { capability: "fetch"; url: URL };
 
-export interface Plan {
+interface Plan {
 	chain: ProviderEntry[];
 	/** The rule that selected the chain, if any. */
 	rule?: string;
@@ -40,15 +40,15 @@ export function planChain(config: WebAccessConfig, target: Target, override?: st
 }
 
 /** One attempt's result: `ok` stops the chain; `empty` records the attempt and moves on, keeping the value. */
-export type AttemptResult<T> = { outcome: "ok" | "empty"; value: T };
+type AttemptResult<T> = { outcome: "ok" | "empty"; value: T };
 
-export interface ChainResult<T> {
+interface ChainResult<T> {
 	value: T;
 	provider: string;
 	attempts: Attempt[];
 }
 
-export interface RunOptions {
+interface RunOptions {
 	signal: AbortSignal | undefined;
 	onProgress?: (message: string) => void;
 }

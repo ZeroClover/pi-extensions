@@ -4,15 +4,15 @@ import type { ColorSpec, TpsConfig } from "./config.ts";
 import type { Line, Role, Segment } from "./format.ts";
 
 /** The part of Pi's `Theme` the renderer uses. */
-export interface ThemeLike {
+interface ThemeLike {
 	fg(color: ThemeColor, text: string): string;
 	style(text: string, options: { fg: Color }): string;
 }
 
 /** The configured separator and colours of a line. */
-export type LineStyle = Pick<TpsConfig, "separator" | "baseColor" | "separatorColor" | "burstColor">;
+type LineStyle = Pick<TpsConfig, "separator" | "baseColor" | "separatorColor" | "burstColor">;
 
-export function paint(theme: ThemeLike, color: ColorSpec, text: string): string {
+function paint(theme: ThemeLike, color: ColorSpec, text: string): string {
 	return color.kind === "token" ? theme.fg(color.token, text) : theme.style(text, { fg: parseColor(color.hex) });
 }
 

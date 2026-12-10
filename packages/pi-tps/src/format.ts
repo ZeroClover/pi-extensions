@@ -1,4 +1,4 @@
-import { type ColorSpec, DEFAULT_SEPARATOR, type MetricConfig, type MetricSettings, selectColor } from "./config.ts";
+import { type ColorSpec, type MetricConfig, type MetricSettings, selectColor } from "./config.ts";
 import type {
 	Averages,
 	IdleSnapshot,
@@ -20,7 +20,7 @@ export interface Segment {
 }
 
 /** The segments of one field, printed without anything between them. */
-export type Field = Segment[];
+type Field = Segment[];
 
 /** A readout line: an optional marker (spinner frame or outcome), then the fields. */
 export interface Line {
@@ -30,10 +30,10 @@ export interface Line {
 
 const UNKNOWN = "-";
 /** `x` with a combining macron, the sign of a mean. pi-tui counts it as one column. */
-export const MEAN = "x̄";
+const MEAN = "x̄";
 const BURST = "↯";
 
-export function formatTps(value: number): string {
+function formatTps(value: number): string {
 	return value.toFixed(1);
 }
 
@@ -44,7 +44,7 @@ const TOKEN_UNITS: [string, number][] = [
 ];
 
 /** Integers below 1000, then K, M or B with one decimal, dropping a trailing `.0`. */
-export function formatTokens(count: number): string {
+function formatTokens(count: number): string {
 	const rounded = Math.round(count);
 	if (rounded < 1000) return String(rounded);
 	for (let i = 0; i < TOKEN_UNITS.length; i++) {
@@ -65,7 +65,7 @@ const DURATION_UNITS: [string, number][] = [
 ];
 
 /** One decimal below a minute, then the two largest units without decimals (`1m 30s`, `2h 15m`). */
-export function formatDuration(ms: number): string {
+function formatDuration(ms: number): string {
 	if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
 	const total = Math.round(ms / 1000);
 	for (let i = 0; i < DURATION_UNITS.length - 1; i++) {
@@ -77,7 +77,7 @@ export function formatDuration(ms: number): string {
 	return `${total}s`;
 }
 
-export function formatCost(usd: number): string {
+function formatCost(usd: number): string {
 	if (usd >= 1) return `$${usd.toFixed(2)}`;
 	if (usd >= 0.01) return `$${usd.toFixed(3)}`;
 	return `$${usd.toFixed(4)}`;
@@ -96,13 +96,13 @@ function metricColor(settings: MetricSettings, percent: number | undefined, abso
 }
 
 /** Live TPS as a percentage of the model's TPS average; a burst average is no reference for a streamed rate. */
-export function tpsColor(settings: MetricSettings, liveTps: number, average: Averages): Role {
+function tpsColor(settings: MetricSettings, liveTps: number, average: Averages): Role {
 	const percent = average.tps === undefined ? undefined : (liveTps / average.tps) * 100;
 	return metricColor(settings, percent, liveTps);
 }
 
 /** TTFT as the average over the live value, so faster than usual reads high; a live 0 is the highest band. */
-export function ttftColor(settings: MetricSettings, liveMs: number, average: Averages): Role {
+function ttftColor(settings: MetricSettings, liveMs: number, average: Averages): Role {
 	let percent: number | undefined;
 	if (average.ttftMs !== undefined) percent = liveMs > 0 ? (average.ttftMs / liveMs) * 100 : Number.POSITIVE_INFINITY;
 	return metricColor(settings, percent, liveMs / 1000);
@@ -225,10 +225,4 @@ export function formatSnapshot(snapshot: StatusSnapshot, indicator: string, metr
 		case "idle":
 			return idle(snapshot);
 	}
-}
-
-/** The line as plain text, fields joined with `separator`. */
-export function plainText(line: Line, separator = DEFAULT_SEPARATOR): string {
-	const fields = line.fields.map((field) => field.map((segment) => segment.text).join("")).join(separator);
-	return line.marker === undefined ? fields : `${line.marker.text} ${fields}`;
 }

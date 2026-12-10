@@ -14,7 +14,7 @@ Rules for code in `packages/*/`. Where this document and Pi's own documentation 
 
 ## TypeScript strictness
 
-`tsconfig.base.json` enables every strictness option TypeScript offers. What this means in practice:
+`tsconfig.json` enables every strictness option TypeScript offers. What this means in practice:
 
 | Option | Consequence for your code |
 |---|---|

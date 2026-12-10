@@ -31,7 +31,7 @@ const MARKERS = [
 	/<\|eos\|>/g,
 ];
 
-export function stripMarkers(text: string): string {
+function stripMarkers(text: string): string {
 	return MARKERS.reduce((result, marker) => result.replace(marker, ""), text);
 }
 

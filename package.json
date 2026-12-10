@@ -31,7 +31,6 @@
 		"typecheck": "tsc -p tsconfig.json",
 		"lint": "biome check .",
 		"lint:fix": "biome check --write .",
-		"format": "biome format --write .",
 		"test": "vitest run",
 		"check": "pnpm lint && pnpm typecheck && pnpm test"
 	},

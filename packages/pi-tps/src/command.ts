@@ -1,4 +1,4 @@
-export type TpsCommand = { kind: "toggle" } | { kind: "invalid" };
+type TpsCommand = { kind: "toggle" } | { kind: "invalid" };
 
 export const TPS_USAGE = "Usage: /tps (show or hide the readout)";
 

@@ -3,7 +3,7 @@ import { AVERAGE_ALPHA, AVERAGE_CLAMP_FACTOR, AVERAGE_WARMUP_SAMPLES } from "./c
 import type { Averages, ModelRef, RequestRecord } from "./telemetry.ts";
 
 /** One smoothed value and the number of samples folded into it. */
-export interface Smoothed {
+interface Smoothed {
 	value: number;
 	samples: number;
 }
@@ -12,7 +12,7 @@ export interface Smoothed {
  * Folds a sample into an average: the plain mean of the first ten samples, then an exponential moving average with
  * weight 0.1 whose samples are first clamped to between a third of and three times the current average.
  */
-export function smooth(current: Smoothed | undefined, sample: number): Smoothed {
+function smooth(current: Smoothed | undefined, sample: number): Smoothed {
 	if (!current) return { value: sample, samples: 1 };
 	const { value, samples } = current;
 	if (samples < AVERAGE_WARMUP_SAMPLES) {

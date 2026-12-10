@@ -21,7 +21,7 @@ export interface ReleaseKey {
 	readonly version: string;
 }
 
-export interface LedgerDiff {
+interface LedgerDiff {
 	readonly added: readonly string[];
 	readonly removed: readonly string[];
 	readonly changed: readonly string[];

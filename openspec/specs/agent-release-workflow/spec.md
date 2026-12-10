@@ -100,7 +100,7 @@ The runbook SHALL cover release no-ops, batch preflight, original-source recover
 #### Scenario: Original workflow can no longer be rerun
 - **WHEN** the original run exceeds GitHub's rerun window or attempt limit while the release remains incomplete
 - **THEN** the agent invokes shared recovery with only the original integration SHA and the workflow mechanically verifies authorization continuity against freshly fetched default-branch state
-- **AND** the workflow derives the first parent and processes the original batch, including missing npm uploads, instead of relying solely on a manual GitHub Release command
+- **AND** the workflow derives the first parent and processes the original batch, including missing npm uploads and tags
 
 #### Scenario: A withdrawn version key is recreated
 - **WHEN** a corrected preparation Y reuses a package/version key from withdrawn preparation X
@@ -108,8 +108,8 @@ The runbook SHALL cover release no-ops, batch preflight, original-source recover
 - **AND** original-run retries and dispatch of X remain mechanically blocked even if the current ledger record is identical
 
 #### Scenario: No release work versus an unknown batch
-- **WHEN** endpoint ledger records are confirmed unchanged or an initial push has no release records
-- **THEN** the agent reports publication as a successful no-op while quality checks still run
+- **WHEN** a push does not touch `.changeset/ledger.yaml`, endpoint ledger records are confirmed unchanged, or an initial push has no release records
+- **THEN** the agent reports no release work while quality checks still run in `ci.yml`
 - **AND** it does not generalize a tip-only empty diff or unavailable history into that conclusion
 
 #### Scenario: Local checks pass but activation is incomplete

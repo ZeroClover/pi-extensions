@@ -49,7 +49,7 @@ function dependencies(manifest: PluginManifest, field: string): Record<string, u
  * package's committed files (relative to the package): every file of a declared resource, or under a
  * declared resource directory, must be packed.
  */
-export function tarballProblems(
+function tarballProblems(
 	member: PreparedMember,
 	entries: readonly string[],
 	manifest: PluginManifest,
@@ -131,7 +131,7 @@ export function tarballProblems(
 }
 
 /** Extension command names from Pi's RPC answer to get_commands. */
-export function extensionCommands(stdout: string): string[] {
+function extensionCommands(stdout: string): string[] {
 	for (const line of stdout.split("\n")) {
 		if (!line.startsWith("{")) {
 			continue;
@@ -158,7 +158,7 @@ export function extensionCommands(stdout: string): string[] {
 }
 
 /** The tarball path from `pnpm pack --json` output. */
-export function packedTarball(stdout: string, outDir: string): string {
+function packedTarball(stdout: string, outDir: string): string {
 	let data: unknown;
 	try {
 		data = JSON.parse(stdout);
@@ -237,7 +237,7 @@ export async function packArtifact(ctx: VerifyContext, member: PreparedMember): 
  * including another member's dependency on an older version, resolving from the registry as it will
  * for consumers, and covers transitive dependencies between batch members.
  */
-export function batchOverrides(batch: readonly PackedArtifact[]): Record<string, string> {
+function batchOverrides(batch: readonly PackedArtifact[]): Record<string, string> {
 	const overrides: Record<string, string> = {};
 	for (const dependent of batch) {
 		for (const dependency of batch) {

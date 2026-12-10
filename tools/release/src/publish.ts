@@ -8,13 +8,13 @@ import type { VersionLookup } from "./registry.ts";
 /** Written by `verify` next to the validated tarballs; `publish` accepts nothing else. */
 export const BATCH_FILE = "batch.json";
 
-export interface BatchFileEntry {
+interface BatchFileEntry {
 	readonly key: string;
 	readonly file: string;
 	readonly sha256: string;
 }
 
-export interface BatchFile {
+interface BatchFile {
 	readonly source: string;
 	readonly members: readonly BatchFileEntry[];
 }
@@ -32,18 +32,15 @@ export interface PublishEffects {
 	upload(tarball: string): Promise<void>;
 	tagTarget(tag: string): Promise<string | undefined>;
 	createTag(tag: string, sha: string): Promise<void>;
-	releaseExists(tag: string): Promise<boolean>;
-	createRelease(tag: string, notes: string): Promise<void>;
 }
 
-export type UploadState = "uploaded" | "already-published" | "failed" | "not-attempted";
-export type RecordState = "created" | "existing" | "failed" | "not-attempted";
+type UploadState = "uploaded" | "already-published" | "failed" | "not-attempted";
+type RecordState = "created" | "existing" | "failed" | "not-attempted";
 
 export interface MemberReport {
 	readonly key: string;
 	readonly upload: UploadState;
 	readonly tag: RecordState;
-	readonly release: RecordState;
 	readonly problems: readonly string[];
 }
 
@@ -51,7 +48,7 @@ export function sha256(data: Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
 }
 
-export function parseBatchFile(text: string): BatchFile {
+function parseBatchFile(text: string): BatchFile {
 	let data: unknown;
 	try {
 		data = JSON.parse(text);
@@ -133,7 +130,6 @@ interface MutableReport {
 	key: string;
 	upload: UploadState;
 	tag: RecordState;
-	release: RecordState;
 	problems: string[];
 }
 
@@ -141,8 +137,7 @@ interface MutableReport {
  * Publishes one fixed batch from its release commit. Each exact version already on the registry is
  * skipped (once its tarball is served); a missing one is uploaded from its validated artifact. The
  * first upload-phase failure stops further uploads. Every available member then gets its tag at the
- * release commit and its GitHub Release from the committed notes; existing ones are left alone and
- * a tag pointing elsewhere is an error, never moved.
+ * release commit; existing tags are left alone and a tag pointing elsewhere is an error, never moved.
  */
 export async function publishBatch(
 	sourceSha: string,
@@ -154,7 +149,6 @@ export async function publishBatch(
 			key: artifact.member.key,
 			upload: "not-attempted",
 			tag: "not-attempted",
-			release: "not-attempted",
 			problems: [],
 		};
 		return { artifact, report };
@@ -195,18 +189,8 @@ export async function publishBatch(
 					`tag ${tag} points to ${target}, not the release commit ${sourceSha}; tags are never moved`,
 				);
 			}
-			if (await effects.releaseExists(tag)) {
-				report.release = "existing";
-			} else {
-				await effects.createRelease(tag, artifact.member.notes);
-				report.release = "created";
-			}
 		} catch (error) {
-			if (report.tag === "not-attempted") {
-				report.tag = "failed";
-			} else {
-				report.release = "failed";
-			}
+			report.tag = "failed";
 			report.problems.push(errorMessage(error));
 		}
 	}
@@ -217,7 +201,6 @@ export function batchComplete(reports: readonly MemberReport[]): boolean {
 	return reports.every(
 		(report) =>
 			(report.upload === "uploaded" || report.upload === "already-published") &&
-			(report.tag === "created" || report.tag === "existing") &&
-			(report.release === "created" || report.release === "existing"),
+			(report.tag === "created" || report.tag === "existing"),
 	);
 }

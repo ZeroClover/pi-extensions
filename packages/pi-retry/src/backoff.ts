@@ -9,7 +9,7 @@ export type Random = () => number;
  * `min(baseDelayMs × 2^(attempt−1), maxBackoffMs)` scaled by a jitter factor in [0.75, 1.0]; `attempt` is 1 for the
  * first retry.
  */
-export function backoffDelay(
+function backoffDelay(
 	config: Pick<RetryConfig, "baseDelayMs" | "maxBackoffMs">,
 	attempt: number,
 	random: Random,

@@ -1,9 +1,9 @@
 /** `cancel` ends the wait without retrying; `proceed` ends it early and retries now. */
-export type StopSignal = "cancel" | "proceed";
+type StopSignal = "cancel" | "proceed";
 
-export type WaitOutcome = "completed" | "cancelled" | "proceed";
+type WaitOutcome = "completed" | "cancelled" | "proceed";
 
-export interface WaitOptions {
+interface WaitOptions {
 	/** Asked after every slice; a signal ends the wait. */
 	shouldStop: () => StopSignal | undefined;
 	/** Called before the first slice and after every slice that does not end the wait, with the time left. */
@@ -15,7 +15,7 @@ export interface WaitOptions {
 }
 
 /** The longest slice: stop requests and the countdown are observed at least this often. */
-export const SLICE_MS = 1000;
+const SLICE_MS = 1000;
 
 function sleep(ms: number, wake: AbortSignal | undefined): Promise<void> {
 	return new Promise((resolve) => {

@@ -52,7 +52,7 @@ export type Plan =
 			readonly members: readonly PreparedMember[];
 	  };
 
-export interface Authorization {
+interface Authorization {
 	readonly source: string;
 	readonly parent: string;
 	/** The freshly fetched default-branch head: authorization evidence only, never a release source. */
@@ -60,7 +60,7 @@ export interface Authorization {
 	readonly members: readonly PreparedMember[];
 }
 
-export interface CoverageReport {
+interface CoverageReport {
 	readonly mergeBase: string;
 	readonly head: string;
 	readonly plugins: readonly PluginCoverage[];
