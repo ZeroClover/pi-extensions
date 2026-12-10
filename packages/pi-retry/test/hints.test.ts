@@ -118,4 +118,100 @@ describe("provider-requested waits", () => {
 		});
 		expect(gap(pi, 0)).toBeGreaterThanOrEqual(1250);
 	});
+
+	// retry-hints: Text hints ("Google AI Ultra compound reset duration", "Google AI Ultra multi-day reset duration").
+	it("parses space-separated compound and day-unit reset durations from Google AI Ultra messages", async () => {
+		pi = await startRetry({ config: { maxRetries: 1 } });
+
+		pi.provider.respond(
+			failure(
+				"429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached (resets in 5h 18m). Use a Gemini API key until then. Learn more: https://ai.dev/connect",
+				{ status: 429, api: "google-interactions" },
+			),
+		);
+		await pi.prompt("compound hour-minute reset");
+		expect(pi.provider.requests).toHaveLength(1);
+		expect(notices(pi).at(-1)).toBe("pi-retry: not retrying: provider asked to wait 5h 18m, limit is 30m");
+
+		pi.provider.respond(
+			failure(
+				"429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 12d 4h. Learn more: https://ai.dev/connect",
+				{ status: 429, api: "google-interactions" },
+			),
+		);
+		await pi.prompt("multi-day reset");
+		expect(pi.provider.requests).toHaveLength(2);
+		expect(notices(pi).at(-1)).toBe("pi-retry: not retrying: provider asked to wait 292h, limit is 30m");
+
+		pi.provider.respond(
+			failure("429 Rate limit exceeded. Resets in 1s 200ms.", { status: 429, api: "google-interactions" }),
+			reply(text("ok")),
+		);
+		await pi.prompt("short compound reset");
+		expect(records(pi).at(-1)).toMatchObject({ hintSource: "text resets in", delayMs: 1450 });
+		expect(gap(pi, 2)).toBeGreaterThanOrEqual(1450);
+	});
+
+	// retry-hints: Header hints ("Google AI Ultra short default Retry-After on allowance error",
+	// "Google AI Ultra real reset header on allowance error", "Google AI Ultra per-minute rate limit keeps short Retry-After").
+	it("ignores short default Retry-After headers on Google AI Ultra allowance errors while keeping real resets and per-minute waits", async () => {
+		pi = await startRetry({
+			settings: { retry: { enabled: false }, cacheWarming: "off" },
+			config: { maxRetries: 0 },
+		});
+
+		// Short default Retry-After (< 300s) on a monthly-allowance 429 is ignored so the quota error stops.
+		pi.provider.respond(
+			failure(
+				"429 You've reached your monthly Google AI Ultra allowance in third-party apps. Learn more: https://ai.dev/connect",
+				{ status: 429, headers: { "retry-after": "30" }, api: "google-interactions" },
+			),
+		);
+		await pi.prompt("short default retry-after on allowance");
+		expect(notices(pi).at(-1)).toBe("pi-retry: not retrying: quota or billing limit without a reset time");
+
+		// A real reset header (>= 300s) on a monthly-allowance 429 is kept from `header retry-after`.
+		pi.provider.respond(
+			failure(
+				"429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 10m. Learn more: https://ai.dev/connect",
+				{ status: 429, headers: { "retry-after": "600" }, api: "google-interactions" },
+			),
+		);
+		await pi.prompt("real reset header on allowance");
+		expect(notices(pi).at(-1)).toMatch(
+			/^pi-retry: giving up after 0 retries: quota: .+; provider asked to wait 10m \(header retry-after\)$/,
+		);
+
+		// A 7m text reset without headers is accepted within the default 30m limit.
+		pi.provider.respond(
+			failure(
+				"429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached (resets in 7m). Use a Gemini API key until then. Learn more: https://ai.dev/connect",
+				{ status: 429, api: "google-interactions" },
+			),
+		);
+		await pi.prompt("accepted 7m text reset");
+		expect(notices(pi).at(-1)).toMatch(
+			/^pi-retry: giving up after 0 retries: quota: .+; provider asked to wait 7m \(text resets in\)$/,
+		);
+
+		await pi.dispose();
+		pi = await startRetry({ settings: { retry: { enabled: false }, cacheWarming: "off" } });
+
+		// A per-minute rate limit on google-interactions still honours a short Retry-After header.
+		pi.provider.respond(
+			failure("429 Rate limit exceeded", {
+				status: 429,
+				headers: { "retry-after": "1" },
+				api: "google-interactions",
+			}),
+			reply(text("ok")),
+		);
+		await pi.prompt("per-minute retry-after");
+		expect(records(pi).at(-1)).toMatchObject({
+			category: "rate_limit",
+			hintSource: "header retry-after",
+			delayMs: 1250,
+		});
+		expect(gap(pi, 0)).toBeGreaterThanOrEqual(1250);
+	});
 });

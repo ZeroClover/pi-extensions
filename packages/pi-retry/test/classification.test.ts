@@ -499,6 +499,49 @@ const ROWS: Row[] = [
 		decision: stopped,
 		category: "quota",
 	},
+	// Pi 1.9 Google AI Ultra (`google-interactions`) allowance and plan limits (#12614).
+	{
+		source: "Google AI Ultra monthly allowance (Google text)",
+		text: "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Learn more: https://ai.dev/connect",
+		decision: stopped,
+		category: "quota",
+	},
+	{
+		source: "Google AI Ultra daily limit (Google text)",
+		text: "429 You've reached today's Google AI Ultra limit. Learn more: https://ai.dev/connect",
+		decision: stopped,
+		category: "quota",
+	},
+	{
+		source: "Google AI Ultra monthly allowance (Pi hint)",
+		text: "429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached. Use a Gemini API key until then. Learn more: https://ai.dev/connect",
+		decision: stopped,
+		category: "quota",
+	},
+	{
+		source: "Google AI Ultra model not on plan (HTTP 429)",
+		text: "429 Rate limit exceeded (limit: 0 requests per day) gemini-foo is not available on the Google AI Ultra plan. Choose another model.",
+		decision: stopped,
+		category: "auth",
+	},
+	{
+		source: "Google AI Ultra model not on plan (HTTP 400)",
+		text: "400 Model is not supported for per-user quota gemini-foo is not available on the Google AI Ultra plan. Choose another model.",
+		decision: stopped,
+		category: "auth",
+	},
+	{
+		source: "Google AI Ultra model not on plan ignores a retry hint",
+		text: "429 Rate limit exceeded (limit: 0 requests per day) gemini-foo is not available on the Google AI Ultra plan. Try again in 2s.",
+		decision: stopped,
+		category: "auth",
+	},
+	{
+		source: "Google AI Ultra per-minute rate limit (guard)",
+		text: "429 Rate limit exceeded",
+		decision: retried,
+		category: "rate_limit",
+	},
 	// Node transport
 	{ source: "Node fetch", text: "fetch failed", decision: retried, category: "transport" },
 	// Pi 1.5.1 and 1.6 additions to its retryable list (#11879, #12064, #12128, #12124), and cause renderings (#11695).

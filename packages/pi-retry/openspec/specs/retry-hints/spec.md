@@ -6,7 +6,7 @@ Extracts the wait a provider asks for from headers, diagnostics and error text, 
 ## Requirements
 
 ### Requirement: Header hints
-When HTTP headers are available for the failed request, a hint SHALL be read from the standard and provider-specific rate-limit headers in a fixed precedence; the first header that yields a usable value wins. `retry-after-ms` and `retry-after` are consulted for every error status; the window-reset headers are consulted only when the status is 429.
+When HTTP headers are available for the failed request, a hint SHALL be read from the standard and provider-specific rate-limit headers in a fixed precedence; the first usable value wins. `retry-after-ms` and `retry-after` apply to every error status; window-reset headers apply only to 429. For `google-interactions` `quota` failures, header hints under 5 minutes (`300 000 ms`) SHALL be ignored.
 
 #### Scenario: Precedence
 - **WHEN** several hint headers are present
@@ -32,11 +32,23 @@ When HTTP headers are available for the failed request, a hint SHALL be read fro
 - **WHEN** the headers contain `x-ratelimit-reset: 1760000100` and the current time is epoch second 1 760 000 040
 - **THEN** the hint is 60 000 ms
 
+#### Scenario: Google AI Ultra short default Retry-After on allowance error
+- **WHEN** the capture gate is open, the failed message's API is `google-interactions`, the error text is `429 You've reached your monthly Google AI Ultra allowance in third-party apps. Learn more: https://ai.dev/connect` (classified as `quota` with no reset time in text), and the captured 429 response carries `retry-after: 30`
+- **THEN** the short header hint (`30 s < 300 s`) is ignored and the failure is not retried, with the reason `quota or billing limit without a reset time`
+
+#### Scenario: Google AI Ultra real reset header on allowance error
+- **WHEN** the capture gate is open, the failed message's API is `google-interactions`, the error text is a monthly allowance failure (`quota`), and the captured 429 response carries `retry-after: 600` (10 minutes, `>= 300 s`)
+- **THEN** the 600 000 ms hint is kept with source `header retry-after` and compared with `maxRetryAfterMs` as usual
+
+#### Scenario: Google AI Ultra per-minute rate limit keeps short Retry-After
+- **WHEN** the capture gate is open, the failed message's API is `google-interactions`, the error text is `429 Rate limit exceeded` (`rate_limit`, not `quota`), and the captured 429 response carries `retry-after: 1`
+- **THEN** the 1 000 ms hint is used with source `header retry-after`
+
 ### Requirement: Text hints
 When no header or diagnostic hint exists, a hint SHALL be read from the error text using a fixed set of recognised forms covering the providers Pi ships and common gateway wording.
 
 #### Scenario: Recognised forms
-- **WHEN** the error text contains one of: OpenAI `try again in 1.2s` / `in 6m0s` / `in 250ms`; Google `"retryDelay": "28s"` or `retryDelay: 28s`; Pi's `Server requested 90s retry delay` (seconds, rounded up by Pi); Pi's Codex adapter `Try again in ~12 min.` (optional plan text, `~`, `min`, trailing punctuation); generic `retry after 30 seconds`, `retry-after: 30`, `resets in 5 minutes`, `resets at <ISO 8601 or epoch>`, or a `reset_at` / `resets_at` JSON field with an epoch value
+- **WHEN** the error text contains one of: OpenAI `try again in 1.2s` / `in 6m0s` / `in 250ms`; Google `"retryDelay": "28s"` or `retryDelay: 28s`; Pi's `Server requested 90s retry delay` (seconds, rounded up by Pi); Pi's Codex adapter `Try again in ~12 min.` (optional plan text, `~`, `min`, trailing punctuation); Pi's `google-interactions` adapter `Resets in 12d 4h.` / `(resets in 5h 18m)` / `(resets in 7m)` (including day units `d`/`day`/`days` and space-separated compound compact durations); generic `retry after 30 seconds`, `retry-after: 30`, `resets in 5 minutes`, `resets at <ISO 8601 or epoch>`, or a `reset_at` / `resets_at` JSON field with an epoch value
 - **THEN** the corresponding delay is produced with source `text <form>`
 
 #### Scenario: OpenAI message
@@ -62,6 +74,14 @@ When no header or diagnostic hint exists, a hint SHALL be read from the error te
 #### Scenario: Reset timestamp
 - **WHEN** the error text contains `"resets_at": 1760000100` and the current time is epoch second 1 760 000 040
 - **THEN** the hint is 60 000 ms
+
+#### Scenario: Google AI Ultra compound reset duration
+- **WHEN** the error text is `429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached (resets in 5h 18m). Use a Gemini API key until then. Learn more: https://ai.dev/connect`
+- **THEN** the hint is 19 080 000 ms (`5h 18m`) with source `text resets in`, so against a 30-minute limit the failure stops with the reason `provider asked to wait 5h 18m, limit is 30m`
+
+#### Scenario: Google AI Ultra multi-day reset duration
+- **WHEN** the error text is `429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 12d 4h. Learn more: https://ai.dev/connect`
+- **THEN** the hint is 1 051 200 000 ms (`292h`) with source `text resets in`, so against a 30-minute limit the failure stops with the reason `provider asked to wait 292h, limit is 30m`
 
 ### Requirement: Diagnostic hints
 When the assistant message carries diagnostics whose details include a retry delay (`retryAfterMs`, `retryAfter`, `retryDelay`) the value SHALL be used with the same unit rules as the equivalent header, ranking after header hints and before text hints.
@@ -128,8 +148,8 @@ Header hints from `after_provider_response` SHALL be used only when the extensio
 - **THEN** the category is `rate_limit` and the 1 s header hint is used
 
 #### Scenario: Error responses in Pi 1.7
-- **WHEN** the capture gate is open on Pi 1.8 and one failed HTTP response from Anthropic, OpenAI Completions, OpenAI Responses or Azure Responses contains `Retry-After: 1`
-- **THEN** the plugin uses the one-second header hint and applies the usual 250 ms grace
+- **WHEN** the capture gate is open on Pi 1.9 and one failed HTTP response from Anthropic, OpenAI Completions, OpenAI Responses, Azure Responses or Google Interactions (`google-interactions`) contains `Retry-After: 1`
+- **THEN** the plugin uses the one-second header hint and applies the usual 250 ms grace (subject to the `google-interactions` `quota` minimum of 5 minutes)
 - **AND** on Google Generative AI and Google Vertex the error response event supplies the HTTP status and empty headers, so timing comes from diagnostics, text or backoff
 
 ### Requirement: Response capture window
