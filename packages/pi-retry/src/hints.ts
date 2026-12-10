@@ -29,14 +29,18 @@ const UNIT_MS: Readonly<Record<string, number>> = {
 	hrs: 3_600_000,
 	hour: 3_600_000,
 	hours: 3_600_000,
+	d: 86_400_000,
+	day: 86_400_000,
+	days: 86_400_000,
 };
 
 /**
- * A duration as providers write it: compact Go-style segments (`1.5s`, `6m0s`, `250ms`, `1h2m`) or a number and a
- * unit word (`12 minutes`, `~12 min`, `30 seconds`).
+ * A duration as providers write it: compact Go-style segments (`1.5s`, `6m0s`, `250ms`, `1h2m`, `12d 4h`, `5h 18m`)
+ * or a number and a unit word (`12 minutes`, `~12 min`, `30 seconds`, `2 days`).
  */
-const DURATION = String.raw`(?:\d+(?:\.\d+)?(?:ms|h|m|s))+(?![a-z])|\d+(?:\.\d+)?\s*(?:milliseconds?|seconds?|secs?|minutes?|mins?|hours?|hrs?)\b`;
-const COMPACT_SEGMENT = /(\d+(?:\.\d+)?)(ms|h|m|s)/g;
+const COMPACT_RUN = String.raw`(?:\d+(?:\.\d+)?(?:ms|d|h|m|s))+(?![a-z])`;
+const DURATION = String.raw`${COMPACT_RUN}(?:\s+${COMPACT_RUN})*|\d+(?:\.\d+)?\s*(?:milliseconds?|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b`;
+const COMPACT_SEGMENT = /(\d+(?:\.\d+)?)(ms|d|h|m|s)/g;
 const WORD_DURATION = /^(\d+(?:\.\d+)?)\s*([a-z]+)$/i;
 
 /** Parses a duration written by a provider into milliseconds; undefined when it is not one. */
@@ -184,7 +188,7 @@ const TEXT_FORMS: readonly TextForm[] = [
 		parse: (value) => Number(value) * 1000,
 	},
 	{
-		// A bare number is seconds only when nothing extends it: `2 days`, `3 attempts`, `1e3` or a date are no hint.
+		// A bare number is seconds only when nothing extends it: `3 attempts`, `1e3` or a date are no hint.
 		pattern: new RegExp(`retry[- ]after\\s*:?\\s*(${DURATION}|\\d+(?:\\.\\d+)?(?!\\.?\\d|[:-]|[ \\t]*[a-z]))`, "i"),
 		source: "text retry after",
 		parse: (value) => (NUMBER.test(value) ? Number(value) * 1000 : parseDuration(value)),
@@ -215,6 +219,8 @@ export function textHint(text: string, now: number): Hint | undefined {
 export interface HintInput {
 	/** Headers of the failed request's error response, with its status, when the capture gate allowed them. */
 	capture?: { status: number; headers: Readonly<Record<string, string>> } | undefined;
+	/** Shortest captured header hint accepted; shorter header hints are ignored so diagnostics and text can decide. */
+	minHeaderDelayMs?: number | undefined;
 	diagnostics?: readonly AssistantMessageDiagnostic[] | undefined;
 	text: string;
 	now: number;
@@ -222,8 +228,13 @@ export interface HintInput {
 
 /** Headers first, then diagnostics, then the error text. */
 export function extractHint(input: HintInput): Hint | undefined {
+	const fromHeader = input.capture && headerHint(input.capture.headers, input.capture.status, input.now);
+	const acceptedHeader =
+		fromHeader && (input.minHeaderDelayMs === undefined || fromHeader.delayMs >= input.minHeaderDelayMs)
+			? fromHeader
+			: undefined;
 	return (
-		(input.capture && headerHint(input.capture.headers, input.capture.status, input.now)) ??
+		acceptedHeader ??
 		(input.diagnostics && diagnosticHint(input.diagnostics, input.now)) ??
 		textHint(input.text, input.now)
 	);

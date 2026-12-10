@@ -91,7 +91,7 @@ The wait SHALL be cancellable, SHALL end early on a queued user message only whe
 #### Scenario: Session shutdown
 - **WHEN** a `session_shutdown` event is delivered during the wait
 - **THEN** the wait ends at once and no retry is sent
-- **AND** Pi 1.8 delivers the event only after a wait has ended (see "Quitting Pi during the wait")
+- **AND** Pi 1.9 delivers the event only after a wait has ended (see "Quitting Pi during the wait")
 
 #### Scenario: Quitting Pi during the wait
 - **WHEN** Pi starts aborting the run for shutdown during the wait (interactive Ctrl+D, a double Ctrl+C or `/quit`, SIGTERM, SIGHUP, Ctrl+Break in the Windows interactive terminal, an RPC client closing its input, or an SDK runtime dispose)
@@ -109,7 +109,7 @@ The wait SHALL be cancellable, SHALL end early on a queued user message only whe
 - **THEN** Pi refuses it because the session is busy, and the wait continues; the user cancels the wait first and then reloads
 
 #### Scenario: Interactive terminal disappears during a wait
-- **WHEN** Pi 1.8 detects a lost interactive terminal while pi-retry is waiting
+- **WHEN** Pi 1.9 detects a lost interactive terminal while pi-retry is waiting
 - **THEN** Pi starts session cleanup and limits the remaining cleanup time to five seconds
 - **AND** if the wait still has more than five seconds left, Pi can exit with code 129 before it records the scheduled or cancelled attempt
 

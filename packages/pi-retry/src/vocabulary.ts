@@ -56,6 +56,8 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 			/订阅套餐暂未开放|仅限企业编程套餐|subscription plan does not yet include access|API Key is limited to enterprise coding package/i,
 		category: "auth",
 	},
+	// Google AI Ultra plan (`google-interactions`, Pi 1.9, #12614): model not included in the plan (can arrive as HTTP 429).
+	{ pattern: /is not available on the Google AI Ultra plan/i, category: "auth" },
 
 	// Not found: Anthropic `not_found_error`, OpenAI `model_not_found`, gRPC `NOT_FOUND`, LiteLLM `NotFoundError`,
 	// Bedrock `ResourceNotFoundException`. The look-behind keeps `ENOTFOUND` (a DNS failure) out.
@@ -90,6 +92,9 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 			/使用上限|账户已欠费|套餐已到期|套餐已失效|公平使用策略|insufficient balance|(?:plan|enterprise) package has expired|Weekly\/Monthly Limit Exhausted|Fair Usage Policy/i,
 		category: "quota",
 	},
+	// Google AI Ultra plan (`google-interactions`, Pi 1.9, #12614): monthly or daily allowance reached (HTTP 429).
+	{ pattern: /reached (?:your monthly|today's) .*?(?:allowance|limit)/i, category: "quota" },
+	{ pattern: /monthly google ai ultra allowance reached/i, category: "quota" },
 
 	// Invalid request: Anthropic/OpenAI `invalid_request_error`, gRPC `INVALID_ARGUMENT`, Bedrock `ValidationException`
 	// and Pi's `Validation error:` prefix, LiteLLM `BadRequestError`.

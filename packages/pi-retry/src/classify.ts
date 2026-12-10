@@ -55,6 +55,12 @@ const WRAPPED_429 = /"code"\s*:\s*429(?!\d)|RESOURCE_EXHAUSTED/;
 
 const OVERRIDING_STATUSES_FOR_INVALID_REQUEST = new Set([408, 409, 429]);
 
+/**
+ * Pi's `google-interactions` adapter ignores `Retry-After` below 300 s on allowance errors because Google sends a
+ * short default header (such as 30 s) when no reset time is available (`MIN_RESET_SECONDS = 300`).
+ */
+const GOOGLE_INTERACTIONS_MIN_QUOTA_HEADER_MS = 300_000;
+
 function statusFromText(text: string): number | undefined {
 	for (const match of text.matchAll(STATUS_IN_TEXT)) {
 		const status = Number(match[1]);
@@ -189,6 +195,10 @@ export function classify(input: FailureInput, options: ClassifyOptions): Classif
 	const retryable = options.patterns.retryable.find((pattern) => pattern.test(wordText));
 	const found = extractHint({
 		capture: capture && capture.status >= 400 ? capture : undefined,
+		minHeaderDelayMs:
+			message.api === "google-interactions" && category === "quota"
+				? GOOGLE_INTERACTIONS_MIN_QUOTA_HEADER_MS
+				: undefined,
 		diagnostics,
 		text,
 		now: options.now,
