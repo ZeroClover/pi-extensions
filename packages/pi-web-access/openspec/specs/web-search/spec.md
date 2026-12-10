@@ -84,18 +84,18 @@ Each `snippet` SHALL be at most 500 characters and each `content` at most 4000 c
 - **THEN** the result's `snippet` is 500 characters plus the marker, and `warnings` names `web_fetch` for the full page
 
 ### Requirement: The search declaration stays small
-The `description` and the JSON of `parameters` of `web_search` and of `web_fetch` together SHALL total at most 4000 characters, so that both tools fit into Pi's codemode inline budget alongside other tools.
+The `description` and the JSON of `parameters` of `web_search` and of `web_fetch` together SHALL total at most 4000 characters, so that both tools keep prompt overhead small alongside other tools.
 
 #### Scenario: Declaration size
 - **WHEN** a model request is sent with both tools available
 - **THEN** the combined length of the two tools' descriptions and parameter schemas in that request is at most 4000 characters
 
 ### Requirement: The codemode declaration stays small
-In codemode, where a tool's declaration also renders its result type, the declarations of `web_search` and `web_fetch` together SHALL occupy at most 5000 characters of the codemode tool description.
+In codemode, where a tool's declaration also renders its result type, the declarations of `web_search` and `web_fetch` together SHALL occupy at most 5000 characters of Pi's `codemode` system prompt section (where `only` mode always lists active direct tools regardless of `inlineBudget`).
 
 #### Scenario: Codemode declaration size
 - **WHEN** Pi runs with codemode in `only` mode and both tools active
-- **THEN** the two declarations inside the codemode description sent to the model total at most 5000 characters
+- **THEN** the two declarations inside the `<codemode>` system prompt section sent to the model total at most 5000 characters
 
 ### Requirement: Stringified array arguments are accepted
 When the model passes `domains` or `excludeDomains` as a JSON-encoded string instead of an array, the tool SHALL parse it into the array before validation. JSON text `null` SHALL count as omitted, and any other text that does not parse to an array SHALL become a single entry.
