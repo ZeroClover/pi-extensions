@@ -24,6 +24,10 @@
   dir: packages/pi-retry
   intents:
     - lucky-spiders-sniff
+"@zeroclover/pi-retry@0.1.6":
+  dir: packages/pi-retry
+  intents:
+    - wild-falcons-nail
 "@zeroclover/pi-rtk@0.1.0":
   dir: packages/pi-rtk
   intents:
