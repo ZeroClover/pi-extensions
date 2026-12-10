@@ -213,7 +213,7 @@ All durations use a monotonic clock (`performance.now`).
 
 ### Thinking by backend
 
-The table shows when each Pi 1.8 adapter signals a thinking phase and which reasoning token counts it reports.
+The table shows when each Pi 1.9 adapter signals a thinking phase and which reasoning token counts it reports.
 
 | Backend | Start of a thinking block | Hidden reasoning | `usage.reasoning` |
 |---|---|---|---|
@@ -221,6 +221,7 @@ The table shows when each Pi 1.8 adapter signals a thinking phase and which reas
 | OpenAI Responses (and Azure, Codex) | real (reasoning item added), also when no summary is requested | timed | `0` when usage is reported without a reasoning count |
 | OpenAI Completions (Ollama, llama.cpp, vLLM, GitHub Copilot, most proxies) | first reasoning text or metadata chunk | timed from Copilot's `reasoning_opaque` or OpenRouter's `reasoning_details`, including a `reasoning.text` entry with only a signature | `0` when usage is reported without a reasoning count |
 | Google (Gemini, Vertex) | first thought part with a `text` field | timed if the adapter receives an empty thought text field before the answer | `0` when usage is reported without a reasoning count |
+| Google Interactions (Google AI Ultra) | real (`step.start` of a `thought` step) | timed | `0` when usage is reported without a reasoning count |
 | Mistral | first non-empty thinking text | not visible | absent |
 | Amazon Bedrock | first `reasoningContent` chunk | a signature-only block is timed as hidden. Redacted content emits a placeholder that pi-tps counts as streamed. | absent |
 | Pi Messages (Radius) | as the server's stream sends it | as the server's stream sends it | as the server reports it |
@@ -244,7 +245,7 @@ With `"calibration": false` in the [configuration](#configuration), nothing is l
 
 - Tokenx estimates are heuristic: uncalibrated live figures can be off by tens of percent (especially on code and CJK text) until the first calibrating request settles, and summary lengths do not scale linearly with underlying reasoning tokens.
 - When a provider reports reasoning tokens without exposing a thinking phase (for example an OpenAI reasoning model behind a Chat Completions proxy that strips `reasoning_content`), thinking time cannot be separated from TTFT: TPS is computed on visible output, no live thinking field appears, and the reasoning tokens are added to the session's `⠿` total.
-- On backends that synthesise `thinking_start` at the first chunk (OpenAI Completions, Google, Mistral, Bedrock), thinking before that chunk stays in TTFT, making the settled rate of summary models an upper bound and causing live thinking TPS to start about 1.3–1.5 times too high before settling.
+- On backends that synthesise `thinking_start` at the first chunk (OpenAI Completions, Google Gemini/Vertex, Mistral, Bedrock), thinking before that chunk stays in TTFT, making the settled rate of summary models an upper bound and causing live thinking TPS to start about 1.3–1.5 times too high before settling.
 - A real network stall inside a thinking phase cannot be distinguished from silent thinking and is counted as thinking time.
 - A proxy that buffers a full chain of thought and flushes it with a short answer (under 50 visible tokens) is not detected as a burst; such short replies have no rate of their own anyway.
 - A backlog delivered over more than 300 ms on a slow link partially leaks into the live window and raises live TPS for up to 5 s.
