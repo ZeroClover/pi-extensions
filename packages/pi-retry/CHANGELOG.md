@@ -1,5 +1,11 @@
 # @zeroclover/pi-retry
 
+## 0.1.6
+
+### Patch Changes
+
+- Stop retrying Google AI Ultra allowance and plan-exclusion 429 errors, parse day and space-separated compound reset durations, and ignore short default Retry-After headers on Google Interactions quota errors.
+
 ## 0.1.5
 
 ### Patch Changes
