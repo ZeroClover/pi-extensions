@@ -1,5 +1,11 @@
 # @zeroclover/pi-web-access
 
+## 0.1.3
+
+### Patch Changes
+
+- Reduce streaming, search, and routing overhead with linear-time SSE and page-pagination parsing, precompiled site rules, single-pass result processing, and consolidated internal modules.
+
 ## 0.1.2
 
 ### Patch Changes

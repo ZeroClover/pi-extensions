@@ -1,5 +1,11 @@
 # @zeroclover/pi-rtk
 
+## 0.1.2
+
+### Patch Changes
+
+- Reduce tool-call overhead by returning synchronously on bypassed commands, caching built-in shell compatibility checks, and consolidating internal modules.
+
 ## 0.1.1
 
 ### Patch Changes
