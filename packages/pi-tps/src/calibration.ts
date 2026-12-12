@@ -1,175 +1,125 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import {
-	CALIBRATION_ALPHA,
-	CALIBRATION_MAX_OUTPUT_RATIO,
-	CALIBRATION_MAX_THINKING_RATIO,
-	CALIBRATION_MIN_ESTIMATE,
-	CALIBRATION_MIN_RATIO,
-} from "./constants.ts";
-import { errorMessage, type FileLayer } from "./files.ts";
-import { finite, isRecord } from "./guards.ts";
+import { linkSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { errorMessage, finite, hasErrorCode, isRecord } from "./telemetry.ts";
 
-/** Directory of the calibration versions inside Pi's agent directory. */
 export const CALIBRATION_DIR_NAME = "pi-tps-calibration";
+export const EMPTY_RATIOS: CalibrationRatios = {};
 
-/**
- * The token kinds calibrated separately: visible output (text and tool calls) and thinking. The output ratio is near 1
- * for every model, the thinking ratio only for models that stream their full chain of thought.
- */
 type CalibrationKind = "output" | "thinking";
 
-export const CALIBRATION_KINDS: readonly CalibrationKind[] = ["output", "thinking"];
+const CALIBRATION_ALPHA = 0.3;
+const CALIBRATION_MIN_RATIO = 0.25;
+const CALIBRATION_MAX_OUTPUT_RATIO = 4;
+const CALIBRATION_MAX_THINKING_RATIO = 100;
+const CALIBRATION_MIN_ESTIMATE = 50;
+
+const FILE_VERSION = 2;
+const VERSION_NAME = /^(\d{10})\.json$/;
+const KEPT_VERSIONS = 3;
+const PUBLISH_ATTEMPTS = 5;
+const DAY_MS = 86_400_000;
+const WRITER_RETENTION_MS = 7 * DAY_MS;
+const UNPROVABLE_AFTER_MS = WRITER_RETENTION_MS - DAY_MS;
+const UNSUPPORTED_FORMAT = `unsupported format, expected { version: ${FILE_VERSION}, models: {...} }`;
 
 interface RatioEntry {
 	ratio: number;
 	samples: number;
-	/** Wall-clock milliseconds of the last update. */
 	updatedAt: number;
 }
-
-/** The ratios of one model; each kind is present once a sample of that kind was applied. */
 interface CalibrationEntry {
 	output?: RatioEntry;
 	thinking?: RatioEntry;
 }
-
-/** The factors a live estimate of a model is multiplied by; absent when that kind is not calibrated yet. */
 export interface CalibrationRatios {
 	output?: number | undefined;
 	thinking?: number | undefined;
 }
-
-/** One request's reported tokens of one kind and the raw estimate for the same tokens. */
 export interface CalibrationSample {
 	reported: number;
 	estimated: number;
 }
-
-/** A sample to store under one model key. */
-interface KeyedSample {
-	key: string;
-	kind: CalibrationKind;
-	sample: CalibrationSample;
+export interface CalibrationSamples {
+	output?: CalibrationSample;
+	thinking?: CalibrationSample;
 }
-
-/** Per session: the highest sample number applied, and when the session last published. */
 interface WriterRecord {
 	seq: number;
 	at: number;
 }
-
-const FILE_VERSION = 2;
-
-interface CalibrationFile {
-	version: typeof FILE_VERSION;
-	models: Record<string, CalibrationEntry>;
-	writers: Record<string, WriterRecord>;
+interface PendingSample {
+	seq: number;
+	key: string;
+	kind: CalibrationKind;
+	sample: CalibrationSample;
+	at: number;
+}
+interface Snapshot {
+	version: number;
+	models: Map<string, CalibrationEntry>;
+	writers: Map<string, WriterRecord>;
+	warning?: string;
 }
 
-export function calibrationKey(provider: string, model: string): string {
-	return `${provider}/${model}`;
-}
-
-/**
- * Keys a sample is stored under: the response model the provider reported, and the requested model, because a
- * new request only knows the requested model when it looks up its ratio.
- */
-export function calibrationKeys(provider: string, model: string, responseModel?: string): string[] {
-	const keys = [calibrationKey(provider, responseModel ?? model)];
-	if (responseModel !== undefined && responseModel !== model) keys.push(calibrationKey(provider, model));
-	return keys;
-}
-
-function clampRatio(kind: CalibrationKind, ratio: number): number {
-	const max = kind === "output" ? CALIBRATION_MAX_OUTPUT_RATIO : CALIBRATION_MAX_THINKING_RATIO;
-	return Math.min(max, Math.max(CALIBRATION_MIN_RATIO, ratio));
-}
-
-/** Tiny responses carry too much rounding noise to learn from. */
-function isCalibratable(sample: CalibrationSample): boolean {
-	return (
-		Number.isFinite(sample.reported) &&
-		sample.reported > 0 &&
-		Number.isFinite(sample.estimated) &&
-		sample.estimated > CALIBRATION_MIN_ESTIMATE
+const clampRatio = (kind: CalibrationKind, ratio: number): number =>
+	Math.min(
+		kind === "output" ? CALIBRATION_MAX_OUTPUT_RATIO : CALIBRATION_MAX_THINKING_RATIO,
+		Math.max(CALIBRATION_MIN_RATIO, ratio),
 	);
-}
 
-/** Exponential moving average of `reported / estimated`; the first sample sets the ratio directly. */
-function nextRatio(
-	kind: CalibrationKind,
-	previous: RatioEntry | undefined,
-	sample: CalibrationSample,
-	now: number,
-): RatioEntry {
-	const observed = clampRatio(kind, sample.reported / sample.estimated);
-	if (!previous) return { ratio: observed, samples: 1, updatedAt: now };
-	const ratio = clampRatio(kind, previous.ratio + CALIBRATION_ALPHA * (observed - previous.ratio));
-	return { ratio, samples: previous.samples + 1, updatedAt: now };
-}
+const isCalibratable = (sample: CalibrationSample): boolean =>
+	Number.isFinite(sample.reported) &&
+	sample.reported > 0 &&
+	Number.isFinite(sample.estimated) &&
+	sample.estimated > CALIBRATION_MIN_ESTIMATE;
 
-/** The model entry after one sample of one kind; the other kind is unchanged. */
 function nextEntry(
 	previous: CalibrationEntry | undefined,
 	kind: CalibrationKind,
 	sample: CalibrationSample,
 	now: number,
 ): CalibrationEntry {
-	const entry: CalibrationEntry = { ...previous };
-	entry[kind] = nextRatio(kind, previous?.[kind], sample, now);
-	return entry;
+	const observed = clampRatio(kind, sample.reported / sample.estimated);
+	const prev = previous?.[kind];
+	const next: RatioEntry = prev
+		? {
+				ratio: clampRatio(kind, prev.ratio + CALIBRATION_ALPHA * (observed - prev.ratio)),
+				samples: prev.samples + 1,
+				updatedAt: now,
+			}
+		: { ratio: observed, samples: 1, updatedAt: now };
+	return { ...previous, [kind]: next };
 }
 
-function parseRatio(kind: CalibrationKind, value: unknown): RatioEntry | undefined {
-	if (!isRecord(value)) return undefined;
-	const { ratio, samples, updatedAt } = value;
-	if (!finite(ratio)) return undefined;
-	if (typeof samples !== "number" || !Number.isInteger(samples) || samples < 1) return undefined;
-	if (!finite(updatedAt)) return undefined;
-	return { ratio: clampRatio(kind, ratio), samples, updatedAt };
-}
-
-/** A model entry with at least one valid ratio and no invalid one. */
 function parseEntry(value: unknown): CalibrationEntry | undefined {
 	if (!isRecord(value)) return undefined;
 	const entry: CalibrationEntry = {};
-	for (const kind of CALIBRATION_KINDS) {
-		if (value[kind] === undefined) continue;
-		const ratio = parseRatio(kind, value[kind]);
-		if (!ratio) return undefined;
-		entry[kind] = ratio;
+	for (const kind of ["output", "thinking"] as const) {
+		const raw = value[kind];
+		if (raw === undefined) continue;
+		if (!isRecord(raw)) return undefined;
+		const { ratio, samples, updatedAt } = raw;
+		if (
+			!finite(ratio) ||
+			typeof samples !== "number" ||
+			!Number.isInteger(samples) ||
+			samples < 1 ||
+			!finite(updatedAt)
+		) {
+			return undefined;
+		}
+		entry[kind] = { ratio: clampRatio(kind, ratio), samples, updatedAt };
 	}
 	return entry.output || entry.thinking ? entry : undefined;
 }
 
-const UNSUPPORTED_FORMAT = `unsupported format, expected { version: ${FILE_VERSION}, models: {...} }`;
-
-function parseWriter(value: unknown): WriterRecord | undefined {
-	if (!isRecord(value)) return undefined;
-	const { seq, at } = value;
-	if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 0) return undefined;
-	if (!finite(at)) return undefined;
-	return { seq, at };
-}
-
-/**
- * One parsed calibration version: `current` with its models (individual invalid entries skipped with a warning),
- * `other-format` for a file of another format version, or `invalid` when the content cannot be used at all.
- */
-type ParsedCalibration =
-	| {
-			status: "current";
-			models: Map<string, CalibrationEntry>;
-			writers: Map<string, WriterRecord>;
-			warning?: string;
-	  }
+function parseCalibration(
+	text: string,
+):
+	| { status: "current"; models: Map<string, CalibrationEntry>; writers: Map<string, WriterRecord>; warning?: string }
 	| { status: "other-format" }
-	| { status: "invalid"; warning: string };
-
-function parseCalibration(text: string): ParsedCalibration {
-	const models = new Map<string, CalibrationEntry>();
-	const writers = new Map<string, WriterRecord>();
+	| { status: "invalid"; warning: string } {
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
@@ -178,15 +128,17 @@ function parseCalibration(text: string): ParsedCalibration {
 	}
 	if (!isRecord(json)) return { status: "invalid", warning: UNSUPPORTED_FORMAT };
 	const { version, models: entries, writers: records } = json;
-	// Files of an older (or newer) format are not migrated: calibration starts over.
 	if (typeof version === "number" && version !== FILE_VERSION) return { status: "other-format" };
 	if (version !== FILE_VERSION || !isRecord(entries)) return { status: "invalid", warning: UNSUPPORTED_FORMAT };
+	const writers = new Map<string, WriterRecord>();
 	if (isRecord(records)) {
 		for (const [id, value] of Object.entries(records)) {
-			const record = parseWriter(value);
-			if (record) writers.set(id, record);
+			if (!isRecord(value)) continue;
+			const { seq, at } = value;
+			if (typeof seq === "number" && Number.isInteger(seq) && seq >= 0 && finite(at)) writers.set(id, { seq, at });
 		}
 	}
+	const models = new Map<string, CalibrationEntry>();
 	let skipped = 0;
 	for (const [key, value] of Object.entries(entries)) {
 		const entry = parseEntry(value);
@@ -202,137 +154,144 @@ function parseCalibration(text: string): ParsedCalibration {
 	};
 }
 
-const VERSION_NAME = /^(\d{10})\.json$/;
-/** Versions kept after a publish, so a reader that listed the directory a moment ago still finds its file. */
-const KEPT_VERSIONS = 3;
-/** Publish rounds per flush; each failed round means another session published in between. */
-const PUBLISH_ATTEMPTS = 5;
-const DAY_MS = 86_400_000;
-/** Records of sessions that have not published for this long are removed; only crashed sessions leave them. */
-const WRITER_RETENTION_MS = 7 * DAY_MS;
-/**
- * A session whose own record vanished treats its unconfirmed samples as possibly applied once its last creation is
- * this old: one day earlier than other sessions may remove the record, as a margin for clock differences.
- */
-const UNPROVABLE_AFTER_MS = WRITER_RETENTION_MS - DAY_MS;
-
-function versionName(version: number): string {
-	return `${String(version).padStart(10, "0")}.json`;
+/** Atomically creates `path` via hard-link iff it does not exist. Returns false on `EEXIST`. */
+function publishFile(path: string, content: string): boolean {
+	const dir = dirname(path);
+	mkdirSync(dir, { recursive: true });
+	const temporary = join(dir, `.${basename(path)}.${randomUUID()}.tmp`);
+	writeFileSync(temporary, content, "utf8");
+	try {
+		linkSync(temporary, path);
+		return true;
+	} catch (error) {
+		if (hasErrorCode(error, "EEXIST")) return false;
+		throw error;
+	} finally {
+		unlinkSync(temporary);
+	}
 }
 
-interface PendingSample {
-	/** Position in this session's sample order, from 1. */
-	seq: number;
-	key: string;
-	kind: CalibrationKind;
-	sample: CalibrationSample;
-	at: number;
-}
-
-interface Snapshot {
-	/** Highest version number present, also when its file is unusable, so the next publish goes past it. */
-	version: number;
-	models: Map<string, CalibrationEntry>;
-	writers: Map<string, WriterRecord>;
-	warning?: string;
-}
-
-function replay(base: ReadonlyMap<string, CalibrationEntry>, samples: readonly PendingSample[]) {
-	const models = new Map(base);
-	for (const { key, kind, sample, at } of samples) models.set(key, nextEntry(models.get(key), kind, sample, at));
-	return models;
-}
-
-/**
- * Calibration ratios per `<provider>/<model>`, shared by every Pi session through numbered versions in one
- * directory. An update publishes the next version, derived from the newest one, with an exclusive and atomic file
- * creation. Because old versions are removed, a number can become free again and a session that paused can create a
- * stale version below the real newest one, so a creation proves nothing. Instead each session numbers its samples
- * in order, and every version records per session the highest number applied (`writers`), carried into every
- * version derived from it: a sample is stored exactly when the newest version records its number. Until then it
- * stays pending, applied once on top of the newest version for this session's ratios, and retried. No lock is
- * needed.
- *
- * Methods return warning texts instead of reporting them so the caller can use the context of its event.
- */
-class CalibrationStore {
+/** Lock-free multi-session calibration store backed by numbered version files in one directory. */
+export class CalibrationStore {
+	private readonly dir: string;
 	private readonly writer = randomUUID();
 	private nextSeq = 1;
-	/** Highest sample number contained in a file this session created, and when it created it. */
 	private createdUpTo = 0;
 	private createdAt = 0;
-	private published = new Map<string, CalibrationEntry>();
 	private pending: PendingSample[] = [];
 	private models = new Map<string, CalibrationEntry>();
 	private writeWarned = false;
 
-	constructor(
-		private readonly dir: string,
-		private readonly files: FileLayer,
-		private readonly clock: () => number = Date.now,
-	) {}
+	constructor(dir: string) {
+		this.dir = dir;
+	}
 
-	/** Reads the newest version. A missing directory is an empty store. */
 	load(): string | undefined {
 		this.pending = [];
-		let snapshot: Snapshot;
 		try {
-			snapshot = this.readNewest();
+			const snapshot = this.readNewest();
+			this.models = snapshot.models;
+			return snapshot.warning === undefined ? undefined : `pi-tps: ${snapshot.warning}`;
 		} catch (error) {
-			this.published = new Map();
 			this.models = new Map();
 			return `pi-tps: cannot read ${this.dir}: ${errorMessage(error)}; calibration starts empty`;
 		}
-		this.published = snapshot.models;
-		this.models = new Map(snapshot.models);
-		return snapshot.warning === undefined ? undefined : `pi-tps: ${snapshot.warning}`;
 	}
 
-	ratios(key: string): CalibrationRatios {
-		const entry = this.models.get(key);
-		return { output: entry?.output?.ratio, thinking: entry?.thinking?.ratio };
+	ratios(provider: string, model: string): CalibrationRatios {
+		const entry = this.models.get(`${provider}/${model}`);
+		return entry ? { output: entry.output?.ratio, thinking: entry.thinking?.ratio } : EMPTY_RATIOS;
 	}
 
-	entry(key: string): CalibrationEntry | undefined {
-		return this.models.get(key);
-	}
-
-	/** Applies the samples of one request and publishes them together. Returns a warning the first time writing fails. */
-	update(samples: readonly KeyedSample[], now: number): string | undefined {
+	record(
+		provider: string,
+		model: string,
+		responseModel: string | undefined,
+		samples: CalibrationSamples,
+		now: number,
+	): string | undefined {
+		const primaryKey = `${provider}/${responseModel ?? model}`;
+		const secondaryKey = responseModel !== undefined && responseModel !== model ? `${provider}/${model}` : undefined;
 		const queued = this.pending.length;
-		for (const { key, kind, sample } of samples) {
-			if (isCalibratable(sample)) this.pending.push({ seq: this.nextSeq++, key, kind, sample, at: now });
-		}
-		if (this.pending.length === queued) return undefined;
-		this.models = replay(this.published, this.pending);
-		return this.flush();
+		const enqueue = (kind: CalibrationKind, sample: CalibrationSample | undefined): void => {
+			if (!sample || !isCalibratable(sample)) return;
+			const add = (key: string): void => {
+				this.pending.push({ seq: this.nextSeq++, key, kind, sample, at: now });
+				this.models.set(key, nextEntry(this.models.get(key), kind, sample, now));
+			};
+			add(primaryKey);
+			if (secondaryKey !== undefined) add(secondaryKey);
+		};
+		enqueue("output", samples.output);
+		enqueue("thinking", samples.thinking);
+		return this.pending.length === queued ? undefined : this.flush();
 	}
 
-	/**
-	 * Stores the pending samples on top of the newest version; called after each update. Each round reads the newest
-	 * version, drops the samples its record for this session covers, and publishes the rest as the next version; the
-	 * following round's read is the check.
-	 */
-	flush(): string | undefined {
-		for (let round = 0; this.pending.length > 0; round++) {
+	private flush(): string | undefined {
+		if (this.pending.length === 0) return undefined;
+		return this.retryPublish((snapshot, now) => {
+			const record = snapshot.writers.get(this.writer);
+			if (record) {
+				this.pending = this.pending.filter((sample) => sample.seq > record.seq);
+			} else if (this.createdUpTo > 0 && now - this.createdAt > UNPROVABLE_AFTER_MS) {
+				const createdUpTo = this.createdUpTo;
+				this.pending = this.pending.filter((sample) => sample.seq > createdUpTo);
+			}
+			const last = this.pending.at(-1);
+			if (!last) {
+				this.models = snapshot.models;
+				return undefined;
+			}
+			const models = new Map(snapshot.models);
+			for (const { key, kind, sample, at } of this.pending) {
+				models.set(key, nextEntry(models.get(key), kind, sample, at));
+			}
+			this.models = models;
+			return {
+				models,
+				writerSeq: last.seq,
+				note: () => {
+					this.createdUpTo = last.seq;
+					this.createdAt = now;
+				},
+			};
+		});
+	}
+
+	close(): string | undefined {
+		const warning = this.flush();
+		// If this session never attempted a publish, its writer UUID cannot appear in any version file.
+		if (this.createdUpTo === 0) return warning;
+		const cleanupWarning = this.retryPublish((snapshot) =>
+			snapshot.writers.has(this.writer) ? { models: snapshot.models } : undefined,
+		);
+		return warning ?? cleanupWarning;
+	}
+
+	private retryPublish(
+		prepare: (
+			snapshot: Snapshot,
+			now: number,
+		) => { models: ReadonlyMap<string, CalibrationEntry>; writerSeq?: number; note?: () => void } | undefined,
+	): string | undefined {
+		for (let round = 0; round <= PUBLISH_ATTEMPTS; round++) {
 			let snapshot: Snapshot;
 			try {
 				snapshot = this.readNewest();
 			} catch (error) {
 				return this.writeFailure(error);
 			}
-			this.settlePending(snapshot);
-			if (this.pending.length === 0 || round === PUBLISH_ATTEMPTS) break;
-			const last = this.pending.at(-1);
-			if (!last) break;
-			const now = this.clock();
-			const writers = this.liveWriters(snapshot, now);
-			writers.set(this.writer, { seq: last.seq, at: now });
+			const now = Date.now();
+			const plan = prepare(snapshot, now);
+			if (!plan || round === PUBLISH_ATTEMPTS) break;
+			const writers = new Map<string, WriterRecord>();
+			for (const [id, record] of snapshot.writers) {
+				if (now - record.at <= WRITER_RETENTION_MS) writers.set(id, record);
+			}
+			if (plan.writerSeq !== undefined) writers.set(this.writer, { seq: plan.writerSeq, at: now });
+			else writers.delete(this.writer);
 			try {
-				this.publish(snapshot, this.models, writers, () => {
-					this.createdUpTo = last.seq;
-					this.createdAt = now;
-				});
+				this.publish(snapshot.version + 1, plan.models, writers, plan.note);
 			} catch (error) {
 				return this.writeFailure(error);
 			}
@@ -340,127 +299,76 @@ class CalibrationStore {
 		return undefined;
 	}
 
-	/**
-	 * Ends the session: stores what it can, then removes this session's record, which nothing will need again.
-	 * Called at session shutdown.
-	 */
-	close(): string | undefined {
-		const warning = this.flush();
-		for (let round = 0; round <= PUBLISH_ATTEMPTS; round++) {
-			let snapshot: Snapshot;
-			try {
-				snapshot = this.readNewest();
-			} catch (error) {
-				return warning ?? this.writeFailure(error);
-			}
-			if (!snapshot.writers.has(this.writer) || round === PUBLISH_ATTEMPTS) break;
-			const writers = this.liveWriters(snapshot, this.clock());
-			writers.delete(this.writer);
-			try {
-				// Removing the record carries no samples, so a possible creation needs no note.
-				this.publish(snapshot, snapshot.models, writers, () => {});
-			} catch (error) {
-				return warning ?? this.writeFailure(error);
-			}
-		}
-		return warning;
-	}
-
-	/** Drops pending samples the newest version already holds, or whose storage can no longer be proven. */
-	private settlePending(snapshot: Snapshot): void {
-		const record = snapshot.writers.get(this.writer);
-		if (record) {
-			this.pending = this.pending.filter((sample) => sample.seq > record.seq);
-		} else if (this.createdUpTo > 0 && this.clock() - this.createdAt > UNPROVABLE_AFTER_MS) {
-			// The record may have been removed after holding these samples; applying them again could count them twice.
-			const createdUpTo = this.createdUpTo;
-			this.pending = this.pending.filter((sample) => sample.seq > createdUpTo);
-		}
-		this.published = snapshot.models;
-		this.models = replay(snapshot.models, this.pending);
-	}
-
-	/** The snapshot's session records without those of sessions gone for longer than the retention. */
-	private liveWriters(snapshot: Snapshot, now: number): Map<string, WriterRecord> {
-		const writers = new Map<string, WriterRecord>();
-		for (const [id, record] of snapshot.writers) {
-			if (now - record.at <= WRITER_RETENTION_MS) writers.set(id, record);
-		}
-		return writers;
-	}
-
-	/**
-	 * Creates the version after the snapshot's and then removes old versions. A creation proves nothing about the
-	 * samples; `notePossibleCreation` runs as soon as the file may exist: when the creation reports
-	 * success, before the cleanup that can still fail, and when the creation throws, since the file can exist although
-	 * the call failed.
-	 */
 	private publish(
-		snapshot: Snapshot,
+		version: number,
 		models: ReadonlyMap<string, CalibrationEntry>,
 		writers: ReadonlyMap<string, WriterRecord>,
-		notePossibleCreation: () => void,
+		notePossibleCreation?: () => void,
 	): void {
-		const file: CalibrationFile = {
-			version: FILE_VERSION,
-			models: Object.fromEntries(models),
-			writers: Object.fromEntries(writers),
-		};
-		const version = snapshot.version + 1;
+		const content = `${JSON.stringify({ version: FILE_VERSION, models: Object.fromEntries(models), writers: Object.fromEntries(writers) }, null, "\t")}\n`;
 		let created: boolean;
 		try {
-			created = this.files.publish(this.path(version), `${JSON.stringify(file, null, "\t")}\n`);
+			created = publishFile(this.versionPath(version), content);
 		} catch (error) {
-			notePossibleCreation();
+			notePossibleCreation?.();
 			throw error;
 		}
 		if (!created) return;
-		notePossibleCreation();
-		this.prune(version);
+		notePossibleCreation?.();
+		for (const old of this.versions()) {
+			if (old <= version - KEPT_VERSIONS) {
+				try {
+					unlinkSync(this.versionPath(old));
+				} catch (error) {
+					if (!hasErrorCode(error, "ENOENT")) throw error;
+				}
+			}
+		}
 	}
 
-	private path(version: number): string {
-		return join(this.dir, versionName(version));
+	private versionPath(version: number): string {
+		return join(this.dir, `${String(version).padStart(10, "0")}.json`);
 	}
 
 	private versions(): number[] {
-		return this.files
-			.list(this.dir)
-			.flatMap((name) => {
-				const match = VERSION_NAME.exec(name);
-				return match?.[1] === undefined ? [] : [Number(match[1])];
-			})
-			.sort((a, b) => b - a);
+		let names: string[];
+		try {
+			names = readdirSync(this.dir);
+		} catch (error) {
+			if (hasErrorCode(error, "ENOENT")) return [];
+			throw error;
+		}
+		const result: number[] = [];
+		for (const name of names) {
+			const match = VERSION_NAME.exec(name);
+			if (match?.[1] !== undefined) result.push(Number(match[1]));
+		}
+		return result.sort((a, b) => b - a);
 	}
 
-	/**
-	 * The newest usable version; invalid newer files are reported and skipped. A version in another file format ends
-	 * the search: the calibration starts empty and the next publish goes past it.
-	 */
 	private readNewest(): Snapshot {
 		const versions = this.versions();
 		const highest = versions[0] ?? 0;
 		let warning: string | undefined;
 		let snapshot: Snapshot = { version: highest, models: new Map(), writers: new Map() };
 		for (const version of versions) {
-			const text = this.files.read(this.path(version));
-			// Removed by another session between listing and reading; an older version follows.
-			if (text === undefined) continue;
+			const path = this.versionPath(version);
+			let text: string;
+			try {
+				text = readFileSync(path, "utf8");
+			} catch (error) {
+				if (hasErrorCode(error, "ENOENT")) continue;
+				throw error;
+			}
 			const parsed = parseCalibration(text);
 			if (parsed.status === "other-format") break;
-			if (parsed.warning !== undefined) warning ??= `${this.path(version)}: ${parsed.warning}`;
+			if (parsed.warning !== undefined) warning ??= `${path}: ${parsed.warning}`;
 			if (parsed.status === "invalid") continue;
 			snapshot = { version: highest, models: parsed.models, writers: parsed.writers };
 			break;
 		}
 		if (warning !== undefined) snapshot.warning = warning;
 		return snapshot;
-	}
-
-	private prune(newest: number): void {
-		for (const version of this.versions()) {
-			if (version <= newest - KEPT_VERSIONS) this.files.remove(this.path(version));
-		}
 	}
 
 	private writeFailure(error: unknown): string | undefined {
@@ -470,28 +378,10 @@ class CalibrationStore {
 	}
 }
 
-/** What a session reads and writes of the calibration; {@link CalibrationStore} is the enabled form. */
-export interface SessionCalibration {
-	ratios(key: string): CalibrationRatios;
-	update(samples: readonly KeyedSample[], now: number): string | undefined;
-	close(): string | undefined;
-}
-
-/** Disabled calibration: every factor is 1, and nothing is read, written or warned about. */
-const NO_CALIBRATION: SessionCalibration = {
-	ratios: () => ({}),
-	update: () => undefined,
-	close: () => undefined,
-};
-
-/** Opens the calibration of a session, loading the newest version only when calibration is enabled. */
-export function openCalibration(
-	enabled: boolean,
-	dir: string,
-	files: FileLayer,
-): { calibration: SessionCalibration; warning?: string } {
-	if (!enabled) return { calibration: NO_CALIBRATION };
-	const store = new CalibrationStore(dir, files);
-	const warning = store.load();
-	return warning === undefined ? { calibration: store } : { calibration: store, warning };
+/** Opens calibration for a session, touching the directory only when enabled. */
+export function openCalibration(enabled: boolean, dir: string): { calibration?: CalibrationStore; warning?: string } {
+	if (!enabled) return {};
+	const calibration = new CalibrationStore(dir);
+	const warning = calibration.load();
+	return warning === undefined ? { calibration } : { calibration, warning };
 }
