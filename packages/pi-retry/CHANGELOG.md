@@ -1,5 +1,11 @@
 # @zeroclover/pi-retry
 
+## 0.1.8
+
+### Patch Changes
+
+- Reduce per-turn and retry-classification overhead by skipping settings lookups on normal turns, precompiling retry-hint patterns, and consolidating internal modules.
+
 ## 0.1.7
 
 ### Patch Changes

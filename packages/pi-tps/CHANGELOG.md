@@ -1,5 +1,11 @@
 # @zeroclover/pi-tps
 
+## 0.3.3
+
+### Patch Changes
+
+- Reduce streaming and status-rendering overhead with bounded incremental TPS and burst tracking, pre-parsed config colors and overrides, zero-I/O idle calibration shutdown, and consolidated internal modules.
+
 ## 0.3.2
 
 ### Patch Changes
