@@ -123,7 +123,7 @@ An HTTP status SHALL be taken from the captured response or diagnostics when ava
 - **AND** a user pattern such as `Proxy response` in `patterns.retryable` makes them retryable, under the usual retry decision: a matching `patterns.nonRetryable` entry or a hint above the acceptance limit still stops the failure
 
 ### Requirement: Provider vocabulary
-The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google Generative AI/Vertex/Interactions, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.9). The vocabulary SHALL be kept as reviewable tables with a source note per group.
+The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google Generative AI/Vertex/Interactions, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.10). The vocabulary SHALL be kept as reviewable tables with a source note per group.
 
 #### Scenario: Anthropic error types
 - **WHEN** the error text contains one of `rate_limit_error`, `overloaded_error`, `authentication_error`, `permission_error`, `not_found_error`, `invalid_request_error`, `request_too_large`, `api_error`
@@ -139,7 +139,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 - **AND** these Google rules apply only to the two Google adapter APIs, including when a custom provider selects one of them
 
 #### Scenario: Google AI Ultra allowance and plan limits
-- **WHEN** the error text comes from Pi's `google-interactions` adapter (or carries Pi 1.9's non-retryable Google AI Ultra wording) and no user pattern matches
+- **WHEN** the error text comes from Pi's `google-interactions` adapter (or carries Pi 1.10's non-retryable Google AI Ultra wording) and no user pattern matches
 - **THEN** `429 You've reached your monthly Google AI Ultra allowance in third-party apps. Learn more: https://ai.dev/connect`, `429 You've reached today's usage limit. Learn more: https://ai.dev/connect`, and `429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached. Use a Gemini API key until then. Learn more: https://ai.dev/connect` classify as `quota` and are not retryable without an accepted reset hint, although the status is 429 and Google's text may say `rate limit exceeded`
 - **AND** `429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached (resets in 7m). Use a Gemini API key until then. Learn more: https://ai.dev/connect` classifies as `quota` with a 7-minute hint and is retryable when `maxRetryAfterMs` accepts 7 minutes, whereas `Resets in 12d 4h.` or `(resets in 5h 18m)` stops with the acceptance limit reason under the 30-minute default
 - **AND** `429 Rate limit exceeded (limit: 0 requests per day) gemini-foo is not available on the Google AI Ultra plan. Choose another model.` (as well as the HTTP 400 form) classifies as `auth` and is not retryable, even on HTTP 429 and even when a retry hint is present
@@ -227,7 +227,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 - **AND** `400 Prompt 超长`, the official table's wording for code 1261, is `invalid_request` and not retryable, while `400 Prompt exceeds max length` and `400 Prompt too long` are context overflow through Pi's patterns
 
 #### Scenario: Pi's lists are covered with documented differences
-- **WHEN** an error text matches an entry of Pi 1.9's built-in retryable or non-retryable lists, and no user pattern is configured
+- **WHEN** an error text matches an entry of Pi 1.10's built-in retryable or non-retryable lists, and no user pattern is configured
 - **THEN** the decision follows pi-retry's category, status and hint rules, not Pi's wording-only decision (Pi's overflow check, then `isRetryableAssistantError`). Pi's lists are covered, but the two decisions deliberately differ, as in these examples:
   - `quota exceeded`: Pi stops; here `rate_limit`, retried, because Google's per-minute `Quota exceeded for quota metric` resets.
   - A Gemini 429 that says `billing` and `Quota exceeded` and carries `"retryDelay": "33s"`: Pi stops; here `quota` with an accepted hint, retried.

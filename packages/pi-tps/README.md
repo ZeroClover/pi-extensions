@@ -213,7 +213,7 @@ All durations use a monotonic clock (`performance.now`).
 
 ### Thinking by backend
 
-The table shows when each Pi 1.9 adapter signals a thinking phase and which reasoning token counts it reports.
+The table shows when each Pi 1.10 adapter signals a thinking phase and which reasoning token counts it reports.
 
 | Backend | Start of a thinking block | Hidden reasoning | `usage.reasoning` |
 |---|---|---|---|
