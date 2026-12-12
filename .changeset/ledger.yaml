@@ -28,10 +28,18 @@
   dir: packages/pi-retry
   intents:
     - wild-falcons-nail
+"@zeroclover/pi-retry@0.1.7":
+  dir: packages/pi-retry
+  intents:
+    - early-swans-turn
 "@zeroclover/pi-rtk@0.1.0":
   dir: packages/pi-rtk
   intents:
     - empty-cats-compete
+"@zeroclover/pi-rtk@0.1.1":
+  dir: packages/pi-rtk
+  intents:
+    - wild-cows-argue
 "@zeroclover/pi-tps@0.1.0":
   dir: packages/pi-tps
   intents:
