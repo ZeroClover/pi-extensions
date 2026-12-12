@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { resolveTarget, type ToolAdapter } from "./adapters.ts";
+import { type ExecutionContext, resolveTarget, type ToolAdapter } from "./adapters.ts";
 import { firstLine, interpretRewrite, runFailure } from "./outcome.ts";
 import type { Run } from "./run.ts";
 
@@ -151,7 +151,7 @@ export class RtkController {
 	async handleToolCall(
 		toolName: string,
 		input: Record<string, unknown>,
-		cwd: string,
+		context: ExecutionContext,
 		signal: AbortSignal | undefined,
 		reporter: Reporter,
 	): Promise<{ block: true; reason: string } | undefined> {
@@ -162,7 +162,7 @@ export class RtkController {
 			await this.check(reporter, false);
 			if (!this.availability.ok) return undefined;
 		}
-		const target = resolveTarget(adapter, input, cwd);
+		const target = resolveTarget(adapter, input, context);
 		// A missing working directory is the tool's error to report, not rtk's.
 		if (target.kind === "skip" || !(await isDirectory(target.cwd))) {
 			this.counts.skipped++;

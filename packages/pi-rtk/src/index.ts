@@ -18,8 +18,10 @@ function errorMessage(error: unknown): string {
 
 export default function (pi: ExtensionAPI): void {
 	const controller = new RtkController({ run: runFile });
+	let shellPath: string | undefined;
 
 	pi.on("session_start", async (_event, ctx) => {
+		shellPath = pi.getSettings().shellPath;
 		const reporter = reporterFor(ctx);
 		const { adapters, warnings } = await loadConfig(join(getAgentDir(), CONFIG_FILE_NAME));
 		for (const warning of warnings) reporter.notify(warning, "warning");
@@ -28,7 +30,19 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("tool_call", async (event, ctx) => {
 		try {
-			return await controller.handleToolCall(event.toolName, event.input, ctx.cwd, ctx.signal, reporterFor(ctx));
+			// Tools may be replaced during a session. Pi reports SDK base tool overrides as builtin too.
+			const sourceInfo =
+				event.toolName === "exec_command" || (event.toolName === "bash" && shellPath)
+					? pi.getAllTools().find((tool) => tool.name === event.toolName)?.sourceInfo
+					: undefined;
+			const builtinShellPath = event.toolName === "bash" && sourceInfo?.source === "builtin" ? shellPath : undefined;
+			return await controller.handleToolCall(
+				event.toolName,
+				event.input,
+				{ sessionCwd: ctx.cwd, builtinShellPath, sourceInfo },
+				ctx.signal,
+				reporterFor(ctx),
+			);
 		} catch (error) {
 			// A throwing tool_call handler blocks the tool; a rewrite problem must never stop a command.
 			ctx.ui.notify(`pi-rtk: command left unchanged after an internal error: ${errorMessage(error)}`, "warning");
