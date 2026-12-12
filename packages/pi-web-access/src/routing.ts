@@ -1,81 +1,73 @@
-import type { WebAccessConfig } from "./config.ts";
-import { errorMessage } from "./json.ts";
-import { siteMatchesSite, siteMatchesUrl } from "./sites.ts";
-import { type Attempt, type Capability, type ProviderEntry, ProviderError, ProviderSkip } from "./types.ts";
+import { canonicalHost, compileSite, parseUrl, patternMatchesParsed } from "./sites.ts";
+import {
+	type Attempt,
+	type ProviderEntry,
+	ProviderError,
+	ProviderSkip,
+	type SitePattern,
+	type WebAccessConfig,
+} from "./types.ts";
+import { errorMessage } from "./utils.ts";
 
-/** What a call targets: the domain entries of a search, or the URL of a fetch. */
-type Target = { capability: "search"; domains: readonly string[] } | { capability: "fetch"; url: URL };
+export type RouteTarget = { capability: "search"; domains: readonly string[] } | { capability: "fetch"; url: URL };
+
+type PreparedDomain = { suffix: true; canonical: string } | { suffix: false; host: string; path: string };
 
 interface Plan {
 	chain: ProviderEntry[];
-	/** The rule that selected the chain, if any. */
-	rule?: string;
-	/** Whether a failure moves on to the next provider; false for a per-call override. */
 	fallback: boolean;
 }
 
-function matches(sites: readonly string[], target: Target): boolean {
-	if (target.capability === "fetch") return sites.some((site) => siteMatchesUrl(site, target.url));
-	return sites.some((site) => target.domains.some((entry) => siteMatchesSite(site, entry)));
+function matchesDomain(pattern: SitePattern, domain: PreparedDomain): boolean {
+	return domain.suffix
+		? pattern.suffix && pattern.path === "" && domain.canonical.endsWith(pattern.canonical)
+		: patternMatchesParsed(pattern, domain.host, domain.path);
 }
 
-/**
- * The providers to try, in order. A per-call override names the only provider; otherwise the chain the first
- * matching rule has for the capability, otherwise the default chain. `override` must name a configured provider.
- */
-export function planChain(config: WebAccessConfig, target: Target, override?: string): Plan {
-	const byName = new Map(config.providers.map((entry) => [entry.name, entry]));
-	const resolve = (names: readonly string[]): ProviderEntry[] =>
-		names.flatMap((name) => {
-			const entry = byName.get(name);
-			return entry ? [entry] : [];
-		});
+/** Selects the provider chain: per-call override, else the first matching rule's chain, else the default chain. */
+export function planChain(config: WebAccessConfig, target: RouteTarget, override?: string): Plan {
+	const resolve = (names: readonly string[]): ProviderEntry[] => {
+		const out: ProviderEntry[] = [];
+		for (const name of names) {
+			const entry = config.providers.get(name);
+			if (entry) out.push(entry);
+		}
+		return out;
+	};
 	if (override !== undefined) return { chain: resolve([override]), fallback: false };
-	const capability: Capability = target.capability;
-	// The first rule whose sites match decides; without a chain for this capability it leaves the default in force.
-	const rule = config.rules.find((candidate) => matches(candidate.sites, target));
-	const chain = rule?.[capability];
-	if (rule && chain) return { chain: resolve(chain), rule: rule.name, fallback: true };
-	return { chain: resolve(config[capability]), fallback: true };
-}
-
-/** One attempt's result: `ok` stops the chain; `empty` records the attempt and moves on, keeping the value. */
-type AttemptResult<T> = { outcome: "ok" | "empty"; value: T };
-
-interface ChainResult<T> {
-	value: T;
-	provider: string;
-	attempts: Attempt[];
-}
-
-interface RunOptions {
-	signal: AbortSignal | undefined;
-	onProgress?: (message: string) => void;
-}
-
-/** Thrown when every provider failed; the message lists each provider with its reason. */
-export class ChainError extends Error {
-	constructor(
-		message: string,
-		readonly attempts: Attempt[],
-	) {
-		super(message);
+	let matched: (typeof config.rules)[number] | undefined;
+	if (config.rules.length > 0) {
+		if (target.capability === "fetch") {
+			const host = canonicalHost(target.url.hostname.toLowerCase());
+			const path = target.url.pathname;
+			matched = config.rules.find((rule) => rule.patterns.some((p) => patternMatchesParsed(p, host, path)));
+		} else if (target.domains.length > 0) {
+			const domains: PreparedDomain[] = [];
+			for (const entry of target.domains) {
+				const site = compileSite(entry);
+				if (site.suffix) domains.push({ suffix: true, canonical: site.canonical });
+				else {
+					const url = parseUrl(`https://${site.rawHost}${site.path}`);
+					if (url) domains.push({ suffix: false, host: canonicalHost(url.hostname.toLowerCase()), path: url.pathname });
+				}
+			}
+			matched = config.rules.find((rule) => rule.patterns.some((p) => domains.some((d) => matchesDomain(p, d))));
+		}
 	}
+	const chain = matched?.[target.capability];
+	return { chain: resolve(chain ?? config[target.capability]), fallback: true };
 }
 
 function abortError(signal: AbortSignal): Error {
 	return signal.reason instanceof Error ? signal.reason : new Error("This operation was aborted");
 }
 
-/**
- * Tries each provider in turn. Each attempt runs under the call's signal combined with the provider's `timeoutMs`;
- * a ProviderSkip is recorded as `skipped`, any other failure as `error`. An abort of the call stops the chain.
- */
+/** Tries each provider under the call's abort signal and the provider's `timeoutMs`. */
 export async function runChain<T>(
 	plan: Plan,
-	attempt: (entry: ProviderEntry, signal: AbortSignal) => Promise<AttemptResult<T>>,
-	options: RunOptions,
-): Promise<ChainResult<T>> {
+	attempt: (entry: ProviderEntry, signal: AbortSignal) => Promise<{ outcome: "ok" | "empty"; value: T }>,
+	options: { signal: AbortSignal | undefined; onProgress?: (message: string) => void },
+): Promise<{ value: T; provider: string; attempts: Attempt[] }> {
 	const attempts: Attempt[] = [];
 	let lastEmpty: { value: T; provider: string } | undefined;
 	for (const [index, entry] of plan.chain.entries()) {
@@ -110,10 +102,9 @@ export async function runChain<T>(
 		if (next) options.onProgress?.(`${entry.name} failed (${failure.reason}); trying ${next.name}`);
 	}
 	if (lastEmpty) return { ...lastEmpty, attempts };
-	const lines = attempts.map((entry) => `${entry.provider}: ${entry.outcome} (${entry.reason ?? "no reason"})`);
 	const message =
 		plan.fallback && attempts.length > 1
-			? `every provider failed:\n${lines.join("\n")}`
+			? `every provider failed:\n${attempts.map((a) => `${a.provider}: ${a.outcome} (${a.reason ?? "no reason"})`).join("\n")}`
 			: `provider ${attempts[0]?.provider ?? "?"} failed: ${attempts[0]?.reason ?? "no reason"}`;
-	throw new ChainError(message, attempts);
+	throw new ProviderError(message);
 }

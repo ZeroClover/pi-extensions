@@ -1,134 +1,97 @@
 import { readFile } from "node:fs/promises";
-import { asArray, asString, errorMessage, field, isRecord } from "./json.ts";
-import type { ProviderDefinition } from "./providers/options.ts";
-import { normalizeSite } from "./sites.ts";
-import { PROVIDER_TYPES, type ProviderEntry, type ProviderType } from "./types.ts";
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { CredentialStore } from "./credentials.ts";
+import { deepseek, exa } from "./providers/direct.ts";
+import { sub2apiClaude } from "./providers/sub2api-claude.ts";
+import { sub2apiCodex, sub2apiGrok } from "./providers/sub2api-responses.ts";
+import { sub2apiSearch } from "./providers/sub2api-search.ts";
+import { compileSite, normalizeSite } from "./sites.ts";
+import {
+	type Capability,
+	type Credentials,
+	PROVIDER_TYPES,
+	type ProviderDefinition,
+	type ProviderEntry,
+	type ProviderType,
+	type SiteRule,
+	type WebAccessConfig,
+	type WebProvider,
+} from "./types.ts";
+import { errorMessage, integerOption, isRecord, str } from "./utils.ts";
 
 export const CONFIG_FILE_NAME = "pi-web-access.json";
 
-interface SiteRule {
-	name: string;
-	sites: string[];
-	search?: string[];
-	fetch?: string[];
-}
-
-export interface WebAccessConfig {
-	/** Providers in declaration order. */
-	providers: ProviderEntry[];
-	search: string[];
-	fetch: string[];
-	rules: SiteRule[];
-}
-
-interface LoadedConfig {
-	config: WebAccessConfig;
-	warnings: string[];
-	/** Whether the file exists. */
-	found: boolean;
-}
+const PROVIDER_DEFINITIONS: Record<ProviderType, ProviderDefinition> = {
+	"sub2api-search": sub2apiSearch,
+	"sub2api-codex": sub2apiCodex,
+	"sub2api-claude": sub2apiClaude,
+	"sub2api-grok": sub2apiGrok,
+	deepseek,
+	exa,
+};
 
 const TOP_KEYS = new Set(["providers", "search", "fetch", "rules"]);
-const COMMON_KEYS = ["type", "provider", "model", "apiKey", "baseUrl", "timeoutMs"];
+const COMMON_KEYS = new Set(["type", "provider", "model", "apiKey", "baseUrl", "timeoutMs"]);
 const RULE_KEYS = new Set(["name", "sites", "search", "fetch"]);
-const TIMEOUT = { min: 1000, max: 600_000 };
+const TIMEOUT_SPEC = integerOption(1000, 600_000);
 
-export function emptyConfig(): WebAccessConfig {
-	return { providers: [], search: [], fetch: [], rules: [] };
-}
+export const emptyConfig = (): WebAccessConfig => ({ providers: new Map(), search: [], fetch: [], rules: [] });
 
 function isProviderType(value: unknown): value is ProviderType {
 	return typeof value === "string" && (PROVIDER_TYPES as readonly string[]).includes(value);
 }
 
-function parseProvider(
-	name: string,
-	value: unknown,
-	definitions: Record<ProviderType, ProviderDefinition>,
-	warn: (message: string) => void,
-): ProviderEntry | undefined {
+function parseProvider(name: string, value: unknown, warn: (message: string) => void): ProviderEntry | undefined {
 	const where = `providers.${name}`;
-	if (/\s/.test(name) || name === "") {
-		warn(`${where}: provider names cannot be empty or contain whitespace; provider ignored`);
+	const drop = (reason: string): undefined => {
+		warn(`${where}: ${reason}; provider ignored`);
 		return undefined;
-	}
-	if (!isRecord(value)) {
-		warn(`${where}: expected an object; provider ignored`);
-		return undefined;
-	}
-	const { type } = value;
+	};
+	if (/\s/.test(name) || name === "") return drop("provider names cannot be empty or contain whitespace");
+	if (!isRecord(value)) return drop("expected an object");
+	const { type, timeoutMs } = value;
 	if (!isProviderType(type)) {
-		warn(
-			`${where}: unknown type ${JSON.stringify(type)}; expected one of ${PROVIDER_TYPES.join(", ")}; provider ignored`,
-		);
-		return undefined;
+		return drop(`unknown type ${JSON.stringify(type)}; expected one of ${PROVIDER_TYPES.join(", ")}`);
 	}
-	const definition = definitions[type];
-	const entry: ProviderEntry = { name, type, timeoutMs: definition.defaults.timeoutMs, options: {} };
-
+	const def = PROVIDER_DEFINITIONS[type];
+	const entry: ProviderEntry = { name, type, timeoutMs: def.defaults.timeoutMs, options: {} };
 	for (const key of Object.keys(value)) {
-		if (!COMMON_KEYS.includes(key) && !(key in definition.options)) {
-			warn(`${where}: ${key} is unknown for type ${type}; ignored`);
-		}
+		if (!COMMON_KEYS.has(key) && !(key in def.options)) warn(`${where}: ${key} is unknown for type ${type}; ignored`);
 	}
 	for (const key of ["provider", "model", "apiKey", "baseUrl"] as const) {
-		const field = value[key];
-		if (field === undefined) continue;
-		if (typeof field !== "string" || field.trim() === "") {
-			warn(`${where}: ${key} must be a non-empty string; provider ignored`);
-			return undefined;
-		}
-		entry[key] = field.trim();
+		const raw = value[key];
+		if (raw === undefined) continue;
+		if (typeof raw !== "string" || raw.trim() === "") return drop(`${key} must be a non-empty string`);
+		entry[key] = raw.trim();
 	}
 	if (entry.baseUrl !== undefined) {
-		if (!/^https?:\/\//.test(entry.baseUrl)) {
-			warn(`${where}: baseUrl must be an http or https URL; provider ignored`);
-			return undefined;
-		}
+		if (!/^https?:\/\//.test(entry.baseUrl)) return drop("baseUrl must be an http or https URL");
 		entry.baseUrl = entry.baseUrl.replace(/\/+$/, "");
 	}
-	const { timeoutMs } = value;
 	if (timeoutMs !== undefined) {
-		if (
-			typeof timeoutMs === "number" &&
-			Number.isInteger(timeoutMs) &&
-			timeoutMs >= TIMEOUT.min &&
-			timeoutMs <= TIMEOUT.max
-		) {
-			entry.timeoutMs = timeoutMs;
-		} else {
-			warn(`${where}: timeoutMs must be an integer from ${TIMEOUT.min} to ${TIMEOUT.max}; using ${entry.timeoutMs}`);
-		}
+		if (TIMEOUT_SPEC.valid(timeoutMs) && typeof timeoutMs === "number") entry.timeoutMs = timeoutMs;
+		else warn(`${where}: timeoutMs must be ${TIMEOUT_SPEC.expected}; using ${entry.timeoutMs}`);
 	}
-	for (const [key, spec] of Object.entries(definition.options)) {
+	for (const [key, spec] of Object.entries(def.options)) {
 		const option = value[key];
 		if (option === undefined) continue;
-		if (!spec.valid(option)) {
-			warn(`${where}: ${key} must be ${spec.expected}; provider ignored`);
-			return undefined;
-		}
+		if (!spec.valid(option)) return drop(`${key} must be ${spec.expected}`);
 		entry.options[key] = option;
 	}
-	if (entry.provider === undefined && definition.defaults.provider !== undefined && entry.apiKey === undefined) {
-		entry.provider = definition.defaults.provider;
+	if (entry.provider === undefined && entry.apiKey === undefined) {
+		if (def.defaults.provider !== undefined) entry.provider = def.defaults.provider;
+		else if (def.defaults.apiKey !== undefined) entry.apiKey = def.defaults.apiKey;
 	}
-	if (entry.apiKey === undefined && entry.provider === undefined && definition.defaults.apiKey !== undefined) {
-		entry.apiKey = definition.defaults.apiKey;
-	}
-	for (const field of definition.requires) {
-		if (entry[field] === undefined) {
-			warn(`${where}: a ${type} provider needs ${field}; provider ignored`);
-			return undefined;
-		}
+	for (const required of def.requires) {
+		if (entry[required] === undefined) return drop(`a ${type} provider needs ${required}`);
 	}
 	return entry;
 }
 
-/** Keeps the names that refer to declared providers, warning once per unknown name. */
 function knownNames(
 	value: unknown,
 	where: string,
-	declared: ReadonlySet<string>,
+	declared: ReadonlyMap<string, ProviderEntry>,
 	warn: (message: string) => void,
 ): string[] | undefined {
 	if (!Array.isArray(value)) {
@@ -139,9 +102,7 @@ function knownNames(
 	for (const name of value) {
 		if (typeof name !== "string" || !declared.has(name)) {
 			warn(`${where}: ${JSON.stringify(name)} is not a configured provider; removed`);
-		} else if (!names.includes(name)) {
-			names.push(name);
-		}
+		} else if (!names.includes(name)) names.push(name);
 	}
 	return names;
 }
@@ -149,109 +110,161 @@ function knownNames(
 function parseRule(
 	value: unknown,
 	index: number,
-	declared: ReadonlySet<string>,
+	declared: ReadonlyMap<string, ProviderEntry>,
 	warn: (message: string) => void,
 ): SiteRule | undefined {
-	if (!isRecord(value)) {
-		warn(`rules[${index}]: expected an object; rule ignored`);
+	const drop = (prefix: string, reason: string): undefined => {
+		warn(`${prefix}: ${reason}; rule ignored`);
 		return undefined;
-	}
-	const name = asString(field(value, "name"))?.trim();
-	if (!name) {
-		warn(`rules[${index}]: name must be a non-empty string; rule ignored`);
-		return undefined;
-	}
+	};
+	if (!isRecord(value)) return drop(`rules[${index}]`, "expected an object");
+	const name = str(value, "name")?.trim();
+	if (!name) return drop(`rules[${index}]`, "name must be a non-empty string");
 	const where = `rules.${name}`;
 	for (const key of Object.keys(value)) if (!RULE_KEYS.has(key)) warn(`${where}: ${key} is unknown; ignored`);
-	const sites = asArray(field(value, "sites")).flatMap((site) => {
+	const { sites: rawSites } = value;
+	const sites: string[] = [];
+	for (const site of Array.isArray(rawSites) ? rawSites : []) {
 		const normalized = typeof site === "string" ? normalizeSite(site) : undefined;
 		if (normalized === undefined) warn(`${where}.sites: ${JSON.stringify(site)} is not a site pattern; ignored`);
-		return normalized === undefined ? [] : [normalized];
-	});
-	if (sites.length === 0) {
-		warn(`${where}: sites must be a non-empty array of site patterns; rule ignored`);
-		return undefined;
+		else sites.push(normalized);
 	}
-	const rule: SiteRule = { name, sites };
-	for (const capability of ["search", "fetch"] as const) {
-		if (value[capability] === undefined) continue;
-		const names = knownNames(value[capability], `${where}.${capability}`, declared, warn);
-		if (names !== undefined && names.length > 0) rule[capability] = names;
+	if (sites.length === 0) return drop(where, "sites must be a non-empty array of site patterns");
+	const rule: SiteRule = { name, sites, patterns: sites.map(compileSite) };
+	for (const cap of ["search", "fetch"] as const) {
+		if (value[cap] === undefined) continue;
+		const names = knownNames(value[cap], `${where}.${cap}`, declared, warn);
+		if (names && names.length > 0) rule[cap] = names;
 	}
-	if (rule.search === undefined && rule.fetch === undefined) {
-		warn(`${where}: no configured provider left for search or fetch; rule ignored`);
-		return undefined;
-	}
-	return rule;
+	return rule.search || rule.fetch ? rule : drop(where, "no configured provider left for search or fetch");
 }
 
-/** Parses the file content; every problem yields one warning and drops or defaults only what it concerns. */
-function parseConfig(
-	text: string,
-	source: string,
-	definitions: Record<ProviderType, ProviderDefinition>,
-): { config: WebAccessConfig; warnings: string[] } {
-	const config = emptyConfig();
+/** Reads and parses the configuration file; every problem yields one warning and drops or defaults only its target. */
+export async function loadConfig(path: string) {
+	let text: string;
+	try {
+		text = await readFile(path, "utf8");
+	} catch (error) {
+		const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+		return {
+			config: emptyConfig(),
+			warnings: missing ? [] : [`pi-web-access: cannot read ${path}: ${errorMessage(error)}`],
+			found: !missing,
+		};
+	}
 	const warnings: string[] = [];
-	const warn = (message: string): void => {
-		warnings.push(`pi-web-access: ${source}: ${message}`);
-	};
+	const warn = (message: string) => warnings.push(`pi-web-access: ${path}: ${message}`);
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
 	} catch (error) {
 		warn(`invalid JSON (${errorMessage(error)}); no provider is configured`);
-		return { config, warnings };
+		return { config: emptyConfig(), warnings, found: true };
 	}
 	if (!isRecord(json)) {
 		warn("expected a JSON object; no provider is configured");
-		return { config, warnings };
+		return { config: emptyConfig(), warnings, found: true };
 	}
 	for (const key of Object.keys(json)) if (!TOP_KEYS.has(key)) warn(`${key}: unknown setting; ignored`);
 
-	const { providers } = json;
-	if (isRecord(providers)) {
-		for (const [name, value] of Object.entries(providers)) {
-			const entry = parseProvider(name, value, definitions, warn);
-			if (entry) config.providers.push(entry);
+	const { providers: rawProviders, rules: rawRules } = json;
+	const providers = new Map<string, ProviderEntry>();
+	if (isRecord(rawProviders)) {
+		for (const [name, value] of Object.entries(rawProviders)) {
+			const entry = parseProvider(name, value, warn);
+			if (entry) providers.set(entry.name, entry);
 		}
-	} else if (providers !== undefined) {
+	} else if (rawProviders !== undefined) {
 		warn("providers: expected an object of provider name to provider entry; ignored");
 	}
-	const declared = new Set(config.providers.map((entry) => entry.name));
-	for (const capability of ["search", "fetch"] as const) {
-		const names = json[capability] === undefined ? undefined : knownNames(json[capability], capability, declared, warn);
-		config[capability] = names ?? [...declared];
-	}
-	const { rules } = json;
-	if (Array.isArray(rules)) {
-		rules.forEach((value, index) => {
-			const rule = parseRule(value, index, declared, warn);
-			if (rule) config.rules.push(rule);
+	const defaultOrder = [...providers.keys()];
+	const chainFor = (cap: Capability) =>
+		json[cap] === undefined ? [...defaultOrder] : (knownNames(json[cap], cap, providers, warn) ?? [...defaultOrder]);
+	const search = chainFor("search");
+	const fetch = chainFor("fetch");
+	const rules: SiteRule[] = [];
+	if (Array.isArray(rawRules)) {
+		rawRules.forEach((value, index) => {
+			const rule = parseRule(value, index, providers, warn);
+			if (rule) rules.push(rule);
 		});
-	} else if (rules !== undefined) {
+	} else if (rawRules !== undefined) {
 		warn("rules: expected an array; ignored");
 	}
-	return { config, warnings };
+	return { config: { providers, search, fetch, rules }, warnings, found: true };
 }
 
-/** Reads and parses the configuration file; a missing file is an empty configuration with `found: false`. */
-export async function loadConfig(
-	path: string,
-	definitions: Record<ProviderType, ProviderDefinition>,
-): Promise<LoadedConfig> {
-	let text: string;
-	try {
-		text = await readFile(path, "utf8");
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-			return { config: emptyConfig(), warnings: [], found: false };
-		}
-		return {
-			config: emptyConfig(),
-			warnings: [`pi-web-access: cannot read ${path}: ${errorMessage(error)}`],
-			found: true,
-		};
+/** What one session knows: configuration, instantiated adapters, and cached credentials. */
+export class WebAccessState {
+	path: string | undefined;
+	found = false;
+	config: WebAccessConfig = emptyConfig();
+	private credentials = new CredentialStore();
+	private adapters = new Map<string, WebProvider>();
+
+	reset(path: string, config: WebAccessConfig, found: boolean): void {
+		this.path = path;
+		this.config = config;
+		this.found = found;
+		this.credentials = new CredentialStore();
+		this.adapters = new Map(
+			[...config.providers.values()].map((entry) => [entry.name, PROVIDER_DEFINITIONS[entry.type].create(entry)]),
+		);
 	}
-	return { ...parseConfig(text, path, definitions), found: true };
+
+	clear(): void {
+		this.reset(this.path ?? "", emptyConfig(), false);
+	}
+
+	adapter(entry: ProviderEntry): WebProvider {
+		const adapter = this.adapters.get(entry.name);
+		if (!adapter) throw new Error(`no adapter for provider ${entry.name}`);
+		return adapter;
+	}
+
+	resolveCredentials(entry: ProviderEntry, registry: ModelRegistry, signal: AbortSignal): Promise<Credentials> {
+		return this.credentials.resolve(entry, registry, signal, PROVIDER_DEFINITIONS[entry.type].defaults.baseUrl);
+	}
+
+	displayPath(): string {
+		return this.path ?? CONFIG_FILE_NAME;
+	}
+
+	/** The `/web-access` status report: providers, capabilities, credential status, chains, and rules; no secrets. */
+	renderStatus(registry: ModelRegistry): string {
+		const path = this.displayPath();
+		const { providers, search, fetch, rules } = this.config;
+		if (providers.size === 0) {
+			const reason = this.found ? "it declares no usable provider" : "the file does not exist";
+			return `pi-web-access: no provider is configured; expected configuration file: ${path} (${reason})`;
+		}
+		const lines = [`pi-web-access: ${path}`, "providers:"];
+		for (const entry of providers.values()) {
+			const source = entry.apiKey !== undefined ? "key from apiKey" : `Pi provider ${entry.provider}`;
+			const { search: caps, fetchExtraction } = this.adapter(entry);
+			const searchCaps = [`domains ${caps.domains}`, caps.recency ? "recency" : "", caps.content ? "content" : ""]
+				.filter(Boolean)
+				.join(", ");
+			lines.push(
+				`  ${entry.name} (${entry.type}${entry.model ? `, ${entry.model}` : ""}; ${source}): ${this.credentials.status(entry, registry)}`,
+				`    search (${searchCaps}), fetch (${fetchExtraction}); timeout ${entry.timeoutMs} ms`,
+			);
+		}
+		lines.push(
+			`search chain: ${search.join(", ") || "(none)"}`,
+			`fetch chain: ${fetch.join(", ") || "(none)"}`,
+			rules.length === 0 ? "rules: (none)" : "rules:",
+		);
+		for (const rule of rules) {
+			const chains = [
+				rule.search ? `search: ${rule.search.join(", ")}` : "",
+				rule.fetch ? `fetch: ${rule.fetch.join(", ")}` : "",
+			]
+				.filter(Boolean)
+				.join("; ");
+			lines.push(`  ${rule.name}: ${rule.sites.join(", ")} -> ${chains}`);
+		}
+		lines.push("Edits to the file take effect after /reload or in a new session.");
+		return lines.join("\n");
+	}
 }

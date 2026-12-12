@@ -1,159 +1,136 @@
+import { readFileSync } from "node:fs";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_TICK_INTERVAL_MS, MAX_TICK_INTERVAL_MS, MIN_TICK_INTERVAL_MS } from "./constants.ts";
-import { errorMessage } from "./files.ts";
-import { finite, isRecord } from "./guards.ts";
+import { type Color, parseColor } from "@earendil-works/pi-tui";
+import { errorMessage, finite, hasErrorCode, isRecord } from "./telemetry.ts";
 
 export const CONFIG_FILE_NAME = "pi-tps.json";
 
-/** A Pi theme colour token, following the active theme, or a fixed hex colour. */
-export type ColorSpec = { kind: "token"; token: ThemeColor } | { kind: "hex"; hex: string };
+const DEFAULT_TICK_INTERVAL_MS = 100;
+const MIN_TICK_INTERVAL_MS = 50;
+const MAX_TICK_INTERVAL_MS = 1000;
+const DEFAULT_SEPARATOR = " | ";
+const DEFAULT_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-interface Threshold {
+/** A Pi theme colour token, or a pre-parsed fixed hex colour ready for `theme.style()`. */
+export type ColorSpec = { kind: "token"; token: ThemeColor } | { kind: "hex"; style: { fg: Color } };
+export interface Threshold {
 	min: number;
 	color: ColorSpec;
 }
-
-interface AnimationConfig {
-	enabled: boolean;
-	intervalMs: number;
-	frames: string[];
-}
-
-/** Precedence levels of override keys, most specific first. */
-const LEVEL = {
-	exact: 0,
-	providerGlob: 1,
-	modelExact: 2,
-	modelGlob: 3,
-	providerAny: 4,
-	any: 5,
-} as const;
-
-/**
- * How a live TPS or TTFT is coloured: `relative` by the live value as a percentage of the model's average (TTFT as
- * average over live), `absolute` by the value itself (TPS in tokens per second, TTFT in seconds).
- */
-type ColorMode = "relative" | "absolute";
-
 export interface MetricSettings {
-	mode: ColorMode;
-	/** Thresholds in percent. */
+	mode: "relative" | "absolute";
 	relative: Threshold[];
-	/** Thresholds in tokens per second for TPS, in seconds for TTFT. */
 	absolute: Threshold[];
 }
+export type MetricConfig = Record<"tps" | "ttft", MetricSettings>;
 
-type Metric = "tps" | "ttft";
-
-/** Colour settings of both live metrics. */
-export type MetricConfig = Record<Metric, MetricSettings>;
-
-/** The match rule of an override key. */
-interface OverrideRule {
-	key: string;
+interface Override {
 	level: number;
-	/** Literal characters of the model pattern; more literals means fewer wildcard-matched characters. */
 	specificity: number;
-	/** Lower-cased provider, or undefined when the key matches any provider. */
 	provider?: string;
 	model: RegExp;
-}
-
-interface Override extends OverrideRule {
-	/** The settings this override sets; every other leaf comes from the top level. */
-	metrics: Partial<Record<Metric, Partial<MetricSettings>>>;
+	metrics: MetricConfig;
 }
 
 export interface TpsConfig extends MetricConfig {
-	/** Initial visibility of the readout; `/tps` toggles it per session. */
 	enabled: boolean;
 	persist: boolean;
-	/** When false, live counts use the raw estimate and the calibration directory is neither read nor written. */
 	calibration: boolean;
-	/** Drawn between fields. */
 	separator: string;
 	baseColor: ColorSpec;
 	separatorColor: ColorSpec;
-	/** Colour of the `↯` before a burst throughput. */
 	burstColor: ColorSpec;
-	animation: AnimationConfig;
+	animation: { enabled: boolean; intervalMs: number; frames: string[] };
 	overrides: Override[];
 }
 
-const DEFAULT_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
-// A Record keyed by the union makes the compiler reject this table when Pi adds or removes a token.
-const THEME_COLORS: Record<ThemeColor, true> = {
-	accent: true,
-	border: true,
-	borderAccent: true,
-	borderMuted: true,
-	success: true,
-	error: true,
-	warning: true,
-	muted: true,
-	dim: true,
-	text: true,
-	thinkingText: true,
-	scrollbarTrack: true,
-	scrollbarThumb: true,
-	searchMatchText: true,
-	userMessageText: true,
-	customMessageText: true,
-	customMessageLabel: true,
-	toolTitle: true,
-	toolOutput: true,
-	mdHeading: true,
-	mdLink: true,
-	mdLinkUrl: true,
-	mdCode: true,
-	mdCodeBlock: true,
-	mdCodeBlockBorder: true,
-	mdQuote: true,
-	mdQuoteBorder: true,
-	mdHr: true,
-	mdListBullet: true,
-	toolDiffAdded: true,
-	toolDiffRemoved: true,
-	toolDiffContext: true,
-	syntaxComment: true,
-	syntaxKeyword: true,
-	syntaxFunction: true,
-	syntaxVariable: true,
-	syntaxString: true,
-	syntaxNumber: true,
-	syntaxType: true,
-	syntaxOperator: true,
-	syntaxPunctuation: true,
-	thinkingOff: true,
-	thinkingMinimal: true,
-	thinkingLow: true,
-	thinkingMedium: true,
-	thinkingHigh: true,
-	thinkingXhigh: true,
-	thinkingMax: true,
-	bashMode: true,
-};
-
-function isThemeColor(value: string): value is ThemeColor {
-	return Object.hasOwn(THEME_COLORS, value);
+/** Rejects compilation if Pi adds or removes a `ThemeColor` token. */
+function themeColorSet<const T extends readonly ThemeColor[]>(
+	colors: Exclude<ThemeColor, T[number]> extends never ? T : never,
+): ReadonlySet<string> {
+	return new Set(colors);
 }
 
+const THEME_COLORS = themeColorSet([
+	"accent",
+	"border",
+	"borderAccent",
+	"borderMuted",
+	"success",
+	"error",
+	"warning",
+	"muted",
+	"dim",
+	"text",
+	"thinkingText",
+	"scrollbarTrack",
+	"scrollbarThumb",
+	"searchMatchText",
+	"userMessageText",
+	"customMessageText",
+	"customMessageLabel",
+	"toolTitle",
+	"toolOutput",
+	"mdHeading",
+	"mdLink",
+	"mdLinkUrl",
+	"mdCode",
+	"mdCodeBlock",
+	"mdCodeBlockBorder",
+	"mdQuote",
+	"mdQuoteBorder",
+	"mdHr",
+	"mdListBullet",
+	"toolDiffAdded",
+	"toolDiffRemoved",
+	"toolDiffContext",
+	"syntaxComment",
+	"syntaxKeyword",
+	"syntaxFunction",
+	"syntaxVariable",
+	"syntaxString",
+	"syntaxNumber",
+	"syntaxType",
+	"syntaxOperator",
+	"syntaxPunctuation",
+	"thinkingOff",
+	"thinkingMinimal",
+	"thinkingLow",
+	"thinkingMedium",
+	"thinkingHigh",
+	"thinkingXhigh",
+	"thinkingMax",
+	"bashMode",
+]);
+
 const HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
+const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+const COLOR_HINT = "expected a theme colour token (e.g. success, warning, error, accent, dim) or #rgb/#rrggbb";
+const KNOWN_KEYS = new Set([
+	"enabled",
+	"persist",
+	"calibration",
+	"separator",
+	"baseColor",
+	"separatorColor",
+	"burstColor",
+	"animation",
+	"tps",
+	"ttft",
+	"overrides",
+]);
+const METRIC_KEYS = new Set(["mode", "relative", "absolute"]);
+const METRICS = ["tps", "ttft"] as const;
+
+const isThemeColor = (value: string): value is ThemeColor => THEME_COLORS.has(value);
+const token = (name: ThemeColor): ColorSpec => ({ kind: "token", token: name });
+const thresholdList = (...entries: [number, ThemeColor][]): Threshold[] =>
+	entries.map(([min, color]) => ({ min, color: token(color) }));
 
 function parseColorSpec(value: unknown): ColorSpec | undefined {
 	if (typeof value !== "string") return undefined;
-	if (isThemeColor(value)) return { kind: "token", token: value };
-	if (HEX_COLOR.test(value)) return { kind: "hex", hex: value };
-	return undefined;
-}
-
-const token = (name: ThemeColor): ColorSpec => ({ kind: "token", token: name });
-
-const DEFAULT_SEPARATOR = " | ";
-
-function thresholdList(...entries: [number, ThemeColor][]): Threshold[] {
-	return entries.map(([min, color]) => ({ min, color: token(color) }));
+	if (isThemeColor(value)) return token(value);
+	return HEX_COLOR.test(value) ? { kind: "hex", style: { fg: parseColor(value) } } : undefined;
 }
 
 function defaultConfig(): TpsConfig {
@@ -180,9 +157,18 @@ function defaultConfig(): TpsConfig {
 	};
 }
 
-const COLOR_HINT = "expected a theme colour token (e.g. success, warning, error, accent, dim) or #rgb/#rrggbb";
+// Control characters (newlines, escapes) would break the footer line or inject terminal sequences.
+function hasControlCharacter(text: string): boolean {
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+	}
+	return false;
+}
 
-/** Parses a threshold list. Returns undefined (after a warning) when the value is not a list at all. */
+const isValidText = (value: unknown): value is string =>
+	typeof value === "string" && value.length > 0 && !hasControlCharacter(value);
+
 function parseThresholds(
 	value: unknown,
 	path: string,
@@ -194,16 +180,17 @@ function parseThresholds(
 		return undefined;
 	}
 	const thresholds: Threshold[] = [];
-	value.forEach((item: unknown, index) => {
-		const itemPath = `${path}[${index}]`;
+	for (let i = 0; i < value.length; i++) {
+		const item: unknown = value[i];
+		const itemPath = `${path}[${i}]`;
 		if (!isRecord(item)) {
 			warn(`${itemPath}: expected { "min": number, "color": colour }; entry ignored`);
-			return;
+			continue;
 		}
 		const { min, color: rawColor } = item;
 		if (!finite(min)) {
 			warn(`${itemPath}.min: expected a number; entry ignored`);
-			return;
+			continue;
 		}
 		let color = parseColorSpec(rawColor);
 		if (!color) {
@@ -211,113 +198,10 @@ function parseThresholds(
 			color = fallbackColor;
 		}
 		thresholds.push({ min, color });
-	});
+	}
 	return thresholds.sort((a, b) => a.min - b.min);
 }
 
-function escapeRegExp(text: string): string {
-	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Compiles a `*` glob into an anchored, case-insensitive pattern. */
-function compileGlob(pattern: string): RegExp {
-	return new RegExp(`^${pattern.split("*").map(escapeRegExp).join(".*")}$`, "i");
-}
-
-/** Parses an override key into its match rule, or returns a reason why it is invalid. */
-function parseOverrideKey(key: string): OverrideRule | string {
-	const slash = key.indexOf("/");
-	let provider: string | undefined;
-	let model = key;
-	if (slash !== -1) {
-		const providerPart = key.slice(0, slash);
-		model = key.slice(slash + 1);
-		if (providerPart === "") return "provider part is empty";
-		if (providerPart !== "*") {
-			if (providerPart.includes("*")) return "provider part must be exact or *";
-			provider = providerPart.toLowerCase();
-		}
-	}
-	if (model === "") return "model part is empty";
-	const glob = model.includes("*");
-	let level: number;
-	if (model === "*") level = provider === undefined ? LEVEL.any : LEVEL.providerAny;
-	else if (provider !== undefined) level = glob ? LEVEL.providerGlob : LEVEL.exact;
-	else level = glob ? LEVEL.modelGlob : LEVEL.modelExact;
-	const rule: OverrideRule = {
-		key,
-		level,
-		specificity: model.replaceAll("*", "").length,
-		model: compileGlob(model),
-	};
-	if (provider !== undefined) rule.provider = provider;
-	return rule;
-}
-
-/**
- * Colour settings for a provider and model: the single most specific matching override, with every leaf it does not
- * set taken from the top level. Overrides never combine.
- */
-export function resolveMetrics(config: TpsConfig, provider: string, model: string): MetricConfig {
-	const providerKey = provider.toLowerCase();
-	let best: Override | undefined;
-	for (const override of config.overrides) {
-		if (override.provider !== undefined && override.provider !== providerKey) continue;
-		if (!override.model.test(model)) continue;
-		if (
-			!best ||
-			override.level < best.level ||
-			(override.level === best.level && override.specificity > best.specificity)
-		) {
-			best = override;
-		}
-	}
-	return { tps: { ...config.tps, ...best?.metrics.tps }, ttft: { ...config.ttft, ...best?.metrics.ttft } };
-}
-
-/** The colour of the highest threshold whose minimum is not greater than the value; none below the lowest. */
-export function selectColor(thresholds: readonly Threshold[], value: number): ColorSpec | undefined {
-	let selected: ColorSpec | undefined;
-	for (const threshold of thresholds) {
-		if (threshold.min <= value) selected = threshold.color;
-	}
-	return selected;
-}
-
-// Control characters (newlines, escapes) would break the footer line or inject terminal sequences.
-function hasControlCharacter(text: string): boolean {
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-	}
-	return false;
-}
-
-function isFrame(frame: unknown): frame is string {
-	return typeof frame === "string" && frame.length > 0 && !hasControlCharacter(frame);
-}
-
-const KNOWN_KEYS = new Set([
-	"enabled",
-	"persist",
-	"calibration",
-	"separator",
-	"baseColor",
-	"separatorColor",
-	"burstColor",
-	"animation",
-	"tps",
-	"ttft",
-	"overrides",
-]);
-
-const METRIC_KEYS = new Set(["mode", "relative", "absolute"]);
-const METRICS: readonly Metric[] = ["tps", "ttft"];
-
-/**
- * Parses the metric settings at `path`, keeping only the leaves that are valid. Undefined (after a warning) when the
- * value is not an object.
- */
 function parseMetric(
 	value: unknown,
 	path: string,
@@ -344,17 +228,33 @@ function parseMetric(
 	return settings;
 }
 
-/** Parses one entry of `overrides`. Undefined (after a warning) when its key or value is unusable. */
 function parseOverride(
 	key: string,
 	value: unknown,
-	fallbackColor: ColorSpec,
+	base: TpsConfig,
 	warn: (message: string) => void,
 ): Override | undefined {
 	const path = `overrides["${key}"]`;
-	const rule = parseOverrideKey(key);
-	if (typeof rule === "string") {
-		warn(`${path}: ${rule}; override ignored`);
+	const slash = key.indexOf("/");
+	let provider: string | undefined;
+	let model = key;
+	if (slash !== -1) {
+		const providerPart = key.slice(0, slash);
+		model = key.slice(slash + 1);
+		if (providerPart === "") {
+			warn(`${path}: provider part is empty; override ignored`);
+			return undefined;
+		}
+		if (providerPart !== "*") {
+			if (providerPart.includes("*")) {
+				warn(`${path}: provider part must be exact or *; override ignored`);
+				return undefined;
+			}
+			provider = providerPart.toLowerCase();
+		}
+	}
+	if (model === "") {
+		warn(`${path}: model part is empty; override ignored`);
 		return undefined;
 	}
 	if (!isRecord(value)) {
@@ -364,27 +264,69 @@ function parseOverride(
 		warn(`${path}: expected { "tps"?, "ttft"? }${hint}; override ignored`);
 		return undefined;
 	}
-	const metrics: Override["metrics"] = {};
 	for (const name of Object.keys(value)) {
 		if (name !== "tps" && name !== "ttft") warn(`${path}.${name}: unknown setting ignored`);
 	}
+	const metrics: MetricConfig = { tps: base.tps, ttft: base.ttft };
 	for (const metric of METRICS) {
 		if (value[metric] === undefined) continue;
-		const parsed = parseMetric(value[metric], `${path}.${metric}`, fallbackColor, warn);
-		if (parsed) metrics[metric] = parsed;
+		const parsed = parseMetric(value[metric], `${path}.${metric}`, base.baseColor, warn);
+		if (parsed) metrics[metric] = { ...base[metric], ...parsed };
 	}
-	return { ...rule, metrics };
+	const glob = model.includes("*");
+	// Precedence: 0 exact, 1 providerGlob, 2 modelExact, 3 modelGlob, 4 providerAny, 5 any.
+	const level =
+		model === "*" ? (provider === undefined ? 5 : 4) : provider !== undefined ? (glob ? 1 : 0) : glob ? 3 : 2;
+	const regex = new RegExp(
+		`^${model
+			.split("*")
+			.map((part) => part.replace(REGEX_SPECIAL, "\\$&"))
+			.join(".*")}$`,
+		"i",
+	);
+	const override: Override = { level, specificity: model.replaceAll("*", "").length, model: regex, metrics };
+	if (provider !== undefined) override.provider = provider;
+	return override;
 }
 
-/**
- * Parses the configuration file content. Every problem produces one warning and falls back to the default of
- * that field only. `text` is undefined when the file does not exist.
- */
-export function parseConfig(text: string | undefined, source: string): { config: TpsConfig; warnings: string[] } {
+/** Colour settings for a provider and model; overrides are pre-sorted by precedence and pre-merged with top-level settings. */
+export function resolveMetrics(config: TpsConfig, provider: string, model: string): MetricConfig {
+	if (config.overrides.length === 0) return config;
+	const providerKey = provider.toLowerCase();
+	for (const override of config.overrides) {
+		if ((override.provider === undefined || override.provider === providerKey) && override.model.test(model)) {
+			return override.metrics;
+		}
+	}
+	return config;
+}
+
+/** Colour of the highest threshold whose minimum does not exceed `value` (later entry wins ties); undefined below lowest. */
+export function selectColor(thresholds: readonly Threshold[], value: number): ColorSpec | undefined {
+	for (let i = thresholds.length - 1; i >= 0; i--) {
+		const threshold = thresholds[i];
+		if (threshold && threshold.min <= value) return threshold.color;
+	}
+	return undefined;
+}
+
+/** Reads and parses the configuration file; missing files use defaults silently. */
+export function loadConfig(path: string): { config: TpsConfig; warnings: string[] } {
+	let text: string | undefined;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (error) {
+		if (!hasErrorCode(error, "ENOENT")) {
+			return {
+				config: defaultConfig(),
+				warnings: [`pi-tps: cannot read ${path}: ${errorMessage(error)}; using defaults`],
+			};
+		}
+	}
 	const config = defaultConfig();
 	const warnings: string[] = [];
 	const warn = (message: string): void => {
-		warnings.push(`pi-tps: ${source}: ${message}`);
+		warnings.push(`pi-tps: ${path}: ${message}`);
 	};
 	if (text === undefined) return { config, warnings };
 	let json: unknown;
@@ -398,18 +340,13 @@ export function parseConfig(text: string | undefined, source: string): { config:
 		warn("expected a JSON object; using defaults");
 		return { config, warnings };
 	}
-
 	for (const key of Object.keys(json)) if (!KNOWN_KEYS.has(key)) warn(`${key}: unknown setting ignored`);
 
 	for (const key of ["enabled", "persist", "calibration"] as const) {
 		const value = json[key];
-		if (value === undefined) continue;
 		if (typeof value === "boolean") config[key] = value;
-		else warn(`${key}: expected true or false; using ${config[key]}`);
+		else if (value !== undefined) warn(`${key}: expected true or false; using ${config[key]}`);
 	}
-
-	const { separator, animation, overrides } = json;
-
 	// baseColor comes first: it is the fallback of every invalid threshold colour.
 	for (const key of ["baseColor", "separatorColor", "burstColor"] as const) {
 		const value = json[key];
@@ -418,13 +355,11 @@ export function parseConfig(text: string | undefined, source: string): { config:
 		if (parsed) config[key] = parsed;
 		else warn(`${key}: ${JSON.stringify(value)} is not a colour, ${COLOR_HINT}; using the default`);
 	}
-
-	if (typeof separator === "string" && separator.length > 0 && !hasControlCharacter(separator)) {
-		config.separator = separator;
-	} else if (separator !== undefined) {
+	const { separator, animation, overrides } = json;
+	if (isValidText(separator)) config.separator = separator;
+	else if (separator !== undefined) {
 		warn(`separator: expected a non-empty string without control characters; using "${DEFAULT_SEPARATOR}"`);
 	}
-
 	if (animation !== undefined) {
 		if (!isRecord(animation)) {
 			warn("animation: expected an object; using defaults");
@@ -439,31 +374,30 @@ export function parseConfig(text: string | undefined, source: string): { config:
 					`animation.intervalMs: expected a number from ${MIN_TICK_INTERVAL_MS} to ${MAX_TICK_INTERVAL_MS}; using ${DEFAULT_TICK_INTERVAL_MS}`,
 				);
 			}
-			if (Array.isArray(frames) && frames.length > 0 && frames.every(isFrame)) {
+			if (Array.isArray(frames) && frames.length > 0 && frames.every(isValidText))
 				config.animation.frames = [...frames];
-			} else if (frames !== undefined) {
+			else if (frames !== undefined) {
 				warn(
 					"animation.frames: expected a non-empty array of non-empty strings without control characters; using the default spinner",
 				);
 			}
 		}
 	}
-
 	for (const metric of METRICS) {
-		const value = json[metric];
-		if (value === undefined) continue;
-		const parsed = parseMetric(value, metric, config.baseColor, warn);
+		if (json[metric] === undefined) continue;
+		const parsed = parseMetric(json[metric], metric, config.baseColor, warn);
 		if (parsed) config[metric] = { ...config[metric], ...parsed };
 	}
-
 	if (overrides !== undefined) {
 		if (!isRecord(overrides)) {
 			warn('overrides: expected an object mapping match keys to { "tps"?, "ttft"? }');
 		} else {
 			for (const [key, value] of Object.entries(overrides)) {
-				const override = parseOverride(key, value, config.baseColor, warn);
+				const override = parseOverride(key, value, config, warn);
 				if (override) config.overrides.push(override);
 			}
+			// Stable sort by precedence then specificity so first match wins and ties preserve file order.
+			config.overrides.sort((a, b) => a.level - b.level || b.specificity - a.specificity);
 		}
 	}
 	return { config, warnings };

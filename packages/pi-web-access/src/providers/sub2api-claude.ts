@@ -1,34 +1,25 @@
-import { postMessages } from "../clients/messages.ts";
-import { asNumber, asRecord, asString, field, type JsonRecord, records } from "../json.ts";
-import { normalizeUrl, parseUrl } from "../sites.ts";
-import {
-	type FetchRequest,
-	ProviderError,
-	type ProviderFetchResult,
-	type ProviderSearchResult,
-	ProviderSkip,
-	type RunContext,
-	type SearchHit,
-	type SearchRequest,
-} from "../types.ts";
-import { excludedHosts, hostsOf, nonEmpty } from "./common.ts";
-import { integerOption, locationOption, numberOption, type ProviderDefinition, userLocation } from "./options.ts";
+import { mergeHeaders, postJson } from "../http.ts";
+import { hostsOf, normalizeUrl, parseUrl } from "../sites.ts";
+import { type ProviderDefinition, ProviderError, ProviderSkip, type RunContext, type SearchHit } from "../types.ts";
+import { integerOption, isRecord, locationOption, nonEmpty, num, rec, recs, str, userLocation } from "../utils.ts";
 
-/** Ids of server tool calls the Sub2API gateway answered with its own search emulation. */
-const EMULATED_ID = /^srvtoolu_ws_/;
-
-function serverToolRequests(usage: JsonRecord | undefined, key: string): number | undefined {
-	return asNumber(asRecord(field(usage, "server_tool_use"))?.[key]);
+async function postMessages(run: RunContext, body: Record<string, unknown>) {
+	const { apiKey, baseUrl, headers } = run.credentials;
+	const json = await postJson(run, `${baseUrl.replace(/\/v1$/, "")}/v1/messages`, body, {
+		headers: mergeHeaders(
+			{ "anthropic-version": "2023-06-01" },
+			apiKey ? { "x-api-key": apiKey, authorization: `Bearer ${apiKey}` } : {},
+			headers,
+		),
+	});
+	if (!isRecord(json)) throw new ProviderError("invalid JSON response");
+	return { content: recs(json, "content"), usage: rec(json, "usage") };
 }
 
 function toolError(content: unknown): string | undefined {
-	const record = asRecord(content);
-	if (!record || !asString(field(record, "type"))?.endsWith("_error")) return undefined;
-	return asString(field(record, "error_code")) ?? "tool error";
-}
-
-function isPdfPath(url: string): boolean {
-	return parseUrl(url)?.pathname.toLowerCase().endsWith(".pdf") === true;
+	return isRecord(content) && str(content, "type")?.endsWith("_error")
+		? (str(content, "error_code") ?? "tool error")
+		: undefined;
 }
 
 export const sub2apiClaude: ProviderDefinition = {
@@ -38,72 +29,70 @@ export const sub2apiClaude: ProviderDefinition = {
 	create: (entry) => ({
 		search: { domains: "hard", maxCount: 0, recency: false, content: false },
 		fetchExtraction: "verbatim",
-		async runSearch(request: SearchRequest, run: RunContext): Promise<ProviderSearchResult> {
+		async runSearch(request, run) {
 			const warnings: string[] = [];
-			const allowed = nonEmpty(hostsOf(request.domains));
-			const blocked = nonEmpty(excludedHosts(request.excludeDomains));
-			// The tool rejects both lists together, and path exclusions it cannot take at all; with domains, every
-			// exclusion is left to the search tool's result filter.
 			const restricted = request.domains.length > 0;
 			if (restricted && request.excludeDomains.length > 0) {
 				warnings.push(
 					`${entry.name}: excludeDomains were applied to the results, since the search tool cannot take both domain lists`,
 				);
 			}
-			const tool = {
-				type: "web_search_20250305",
-				name: "web_search",
-				max_uses: numberOption(entry, "maxUses") ?? 3,
-				allowed_domains: allowed,
-				blocked_domains: restricted ? undefined : blocked,
-				user_location: userLocation(entry),
-			};
 			const response = await postMessages(run, {
 				model: entry.model,
 				max_tokens: 2048,
 				messages: [
 					{ role: "user", content: `Search the web for: ${request.query}\nAnswer concisely from the results.` },
 				],
-				tools: [tool],
+				tools: [
+					{
+						type: "web_search_20250305",
+						name: "web_search",
+						max_uses: num(entry.options, "maxUses") ?? 3,
+						allowed_domains: nonEmpty(hostsOf(request.domains)),
+						blocked_domains: restricted ? undefined : nonEmpty(hostsOf(request.excludeDomains, true)),
+						user_location: userLocation(entry),
+					},
+				],
 			});
-
 			const cited = new Map<string, string>();
 			const answer: string[] = [];
 			const results: SearchHit[] = [];
 			let emulated = false;
 			for (const block of response.content) {
-				const type = asString(field(block, "type"));
-				const id = asString(field(block, "id")) ?? asString(field(block, "tool_use_id")) ?? "";
-				if (EMULATED_ID.test(id)) emulated = true;
+				const type = str(block, "type");
+				if ((str(block, "id") ?? str(block, "tool_use_id") ?? "").startsWith("srvtoolu_ws_")) emulated = true;
 				if (type === "text") {
-					answer.push(asString(field(block, "text")) ?? "");
-					for (const citation of records(field(block, "citations"))) {
-						const url = asString(field(citation, "url"));
-						const text = asString(field(citation, "cited_text"));
-						if (url && text && !cited.has(normalizeUrl(url))) cited.set(normalizeUrl(url), text);
+					answer.push(str(block, "text") ?? "");
+					for (const citation of recs(block, "citations")) {
+						const url = str(citation, "url");
+						const text = str(citation, "cited_text");
+						if (!url || !text) continue;
+						const norm = normalizeUrl(url);
+						if (!cited.has(norm)) cited.set(norm, text);
 					}
 				} else if (type === "web_search_tool_result") {
-					const error = toolError(field(block, "content"));
+					const { content } = block;
+					const error = toolError(content);
 					if (error) throw new ProviderError(`search tool error: ${error}`);
-					for (const item of records(field(block, "content"))) {
-						const url = asString(field(item, "url"));
-						if (url) results.push({ title: asString(field(item, "title")) || url, url, snippet: "" });
+					for (const item of recs(block, "content")) {
+						const url = str(item, "url");
+						if (url) results.push({ title: str(item, "title") || url, url, snippet: "" });
 					}
 				}
 			}
-			if (serverToolRequests(response.usage, "web_search_requests") === 0) {
+			if (num(rec(response.usage, "server_tool_use"), "web_search_requests") === 0) {
 				throw new ProviderError("no web search performed");
 			}
-			for (const result of results) result.snippet = cited.get(normalizeUrl(result.url)) ?? "";
-			if (emulated)
+			if (cited.size > 0) for (const result of results) result.snippet = cited.get(normalizeUrl(result.url)) ?? "";
+			if (emulated) {
 				warnings.push(`${entry.name}: the gateway emulated the search; provider-side filters were not applied`);
-			const text = answer.join("").trim();
-			return { results, ...(text ? { answer: text } : {}), warnings };
+			}
+			return { results, answer: answer.join("").trim(), warnings };
 		},
-		async runFetch(request: FetchRequest, run: RunContext): Promise<ProviderFetchResult> {
+		async runFetch(request, run) {
+			const parsed = parseUrl(request.url);
 			// The fetch tool returns a PDF as the whole file in base64, which costs tens of thousands of tokens.
-			if (isPdfPath(request.url)) throw new ProviderSkip("unsupported: pdf");
-			const host = parseUrl(request.url)?.hostname;
+			if (parsed?.pathname.toLowerCase().endsWith(".pdf")) throw new ProviderSkip("unsupported: pdf");
 			const wanted = request.offset + request.maxChars;
 			const response = await postMessages(run, {
 				model: entry.model,
@@ -116,38 +105,33 @@ export const sub2apiClaude: ProviderDefinition = {
 						max_uses: 1,
 						allowed_callers: ["direct"],
 						use_cache: false,
-						...(host ? { allowed_domains: [host] } : {}),
+						allowed_domains: parsed?.hostname ? [parsed.hostname] : undefined,
 						max_content_tokens: 3 * wanted,
 					},
 				],
 			});
-			const block = response.content.find((item) => field(item, "type") === "web_fetch_tool_result");
-			const error = toolError(field(block, "content"));
+			const block = response.content.find((i) => str(i, "type") === "web_fetch_tool_result");
+			const { content: blockContent } = block ?? {};
+			const error = toolError(blockContent);
 			if (error) throw new ProviderError(`fetch tool error: ${error}`);
-			if (serverToolRequests(response.usage, "web_fetch_requests") === 0 || !block) {
+			if (num(rec(response.usage, "server_tool_use"), "web_fetch_requests") === 0 || !block) {
 				throw new ProviderError("no web fetch performed");
 			}
-			const result = asRecord(field(block, "content"));
-			const documentBlock = asRecord(field(result, "content"));
-			const source = asRecord(field(documentBlock, "source"));
-			if (asString(field(source, "media_type")) === "application/pdf" || asString(field(source, "type")) === "base64") {
+			const result = rec(block, "content");
+			const doc = rec(result, "content");
+			const source = rec(doc, "source");
+			if (str(source, "media_type") === "application/pdf" || str(source, "type") === "base64") {
 				throw new ProviderError("unsupported: pdf");
 			}
-			const content = asString(field(source, "data")) ?? "";
-			const title = asString(field(documentBlock, "title"));
-			const finalUrl = asString(field(result, "url"));
-			const crawledAt = asString(field(result, "retrieved_at"));
+			const content = str(source, "data") ?? "";
 			return {
 				content,
-				// The tool cuts the document at max_content_tokens without saying so. A token is at least one byte and a
-				// UTF-16 code unit at most three, so a cut document has at least a third of the budget in characters:
-				// a text shorter than that cannot have been cut.
+				// The tool cuts at max_content_tokens silently; text shorter than 1/3 of the token budget cannot be cut.
 				complete: content.length < wanted,
 				extraction: "verbatim",
-				...(title ? { title } : {}),
-				...(finalUrl ? { finalUrl } : {}),
-				...(crawledAt ? { crawledAt } : {}),
-				warnings: [],
+				title: str(doc, "title"),
+				finalUrl: str(result, "url"),
+				crawledAt: str(result, "retrieved_at"),
 			};
 		},
 	}),
