@@ -1,5 +1,11 @@
 # @zeroclover/pi-retry
 
+## 0.1.7
+
+### Patch Changes
+
+- Ignore stale Anthropic fallback responses without losing later retry hints. Stop on Google AI Ultra eligibility denials and skip reset hints under five minutes on Ultra allowance errors.
+
 ## 0.1.6
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
 	"name": "@zeroclover/pi-rtk",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Routes shell commands from Pi's bash and third-party exec tools through RTK for compact, token-efficient output",
 	"license": "AGPL-3.0-only",
 	"repository": {

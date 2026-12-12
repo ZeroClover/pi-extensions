@@ -1,5 +1,11 @@
 # @zeroclover/pi-rtk
 
+## 0.1.1
+
+### Patch Changes
+
+- Match pi-unified-exec's working directory and skip rewrites for unsupported Pi bash shell paths.
+
 ## 0.1.0
 
 ### Minor Changes
