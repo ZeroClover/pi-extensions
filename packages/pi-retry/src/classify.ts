@@ -3,6 +3,7 @@ import type { RetryPatterns } from "./config.ts";
 import { formatDuration } from "./format.ts";
 import { acceptHint, extractHint, type Hint } from "./hints.ts";
 import {
+	ALLOWANCE,
 	type Category,
 	CODEX_NO_RESET_RULE,
 	DETERMINISTIC_RULES,
@@ -11,6 +12,7 @@ import {
 	isMappedStatus,
 	SPECIFIC_STATUSES,
 	TRANSIENT_RULES,
+	ULTRA_EVIDENCE,
 } from "./vocabulary.ts";
 
 /** An HTTP response observed through `after_provider_response`. */
@@ -54,12 +56,6 @@ const STATUS_IN_TEXT =
 const WRAPPED_429 = /"code"\s*:\s*429(?!\d)|RESOURCE_EXHAUSTED/;
 
 const OVERRIDING_STATUSES_FOR_INVALID_REQUEST = new Set([408, 409, 429]);
-
-/**
- * Pi's `google-interactions` adapter ignores `Retry-After` below 300 s on allowance errors because Google sends a
- * short default header (such as 30 s) when no reset time is available (`MIN_RESET_SECONDS = 300`).
- */
-const GOOGLE_INTERACTIONS_MIN_QUOTA_HEADER_MS = 300_000;
 
 function statusFromText(text: string): number | undefined {
 	for (const match of text.matchAll(STATUS_IN_TEXT)) {
@@ -194,11 +190,11 @@ export function classify(input: FailureInput, options: ClassifyOptions): Classif
 	const nonRetryable = options.patterns.nonRetryable.find((pattern) => pattern.test(wordText));
 	const retryable = options.patterns.retryable.find((pattern) => pattern.test(wordText));
 	const found = extractHint({
+		ultraAllowance:
+			category === "quota" &&
+			ALLOWANCE.test(text) &&
+			(message.api === "google-interactions" || message.provider === "google-ai-ultra" || ULTRA_EVIDENCE.test(text)),
 		capture: capture && capture.status >= 400 ? capture : undefined,
-		minHeaderDelayMs:
-			message.api === "google-interactions" && category === "quota"
-				? GOOGLE_INTERACTIONS_MIN_QUOTA_HEADER_MS
-				: undefined,
 		diagnostics,
 		text,
 		now: options.now,

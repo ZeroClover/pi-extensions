@@ -22,6 +22,12 @@ interface Rule<C extends Category = Category> {
 	category: C;
 }
 
+// Pi 1.10's utils/retry.js and api/google-interactions-errors.js: the adapter can append a monthly
+// allowance to a generic throttle. The less specific wording alone doesn't identify an Ultra account.
+export const ALLOWANCE =
+	/reached (?:your monthly|today's) .*?(?:allowance|limit)|Monthly Google AI Ultra allowance reached/i;
+export const ULTRA_EVIDENCE = /Google AI Ultra|https:\/\/ai\.dev\/connect\b/i;
+
 /**
  * Deterministic wording, tested in this order of categories. Pi's `isContextOverflow` runs before these, so the
  * overflow group only adds wording Pi does not know.
@@ -50,8 +56,11 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 			/订阅套餐暂未开放|仅限企业编程套餐|subscription plan does not yet include access|API Key is limited to enterprise coding package/i,
 		category: "auth",
 	},
-	// Google AI Ultra plan (`google-interactions`, Pi 1.9, #12614): model not included in the plan (can arrive as HTTP 429).
-	{ pattern: /is not available on the Google AI Ultra plan/i, category: "auth" },
+	// Google Interactions appends these for unsupported models (400/429) and ineligible accounts (402/403).
+	{
+		pattern: /is not available on the Google AI Ultra plan|does not have an eligible Google AI Ultra plan/i,
+		category: "auth",
+	},
 
 	// Not found: Anthropic `not_found_error`, OpenAI `model_not_found`, gRPC `NOT_FOUND`, LiteLLM `NotFoundError`,
 	// Bedrock `ResourceNotFoundException`. The look-behind keeps `ENOTFOUND` (a DNS failure) out.
@@ -87,8 +96,7 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 		category: "quota",
 	},
 	// Google AI Ultra plan (`google-interactions`, Pi 1.9, #12614): monthly or daily allowance reached (HTTP 429).
-	{ pattern: /reached (?:your monthly|today's) .*?(?:allowance|limit)/i, category: "quota" },
-	{ pattern: /monthly google ai ultra allowance reached/i, category: "quota" },
+	{ pattern: ALLOWANCE, category: "quota" },
 
 	// Invalid request: Anthropic/OpenAI `invalid_request_error`, gRPC `INVALID_ARGUMENT`, Bedrock `ValidationException`
 	// and Pi's `Validation error:` prefix, LiteLLM `BadRequestError`.

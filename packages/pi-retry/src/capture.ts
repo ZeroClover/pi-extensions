@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Capture } from "./classify.ts";
 
 /** The Pi settings the gate depends on, read from `pi.getSettings()` when a failure is evaluated. */
@@ -64,11 +65,20 @@ export class HeaderCapture {
 	 * Assistant `message_end`: closes the window and keeps its single error capture for the settlement that follows.
 	 * More than one capture under an open gate disproves the gate's assumptions and closes it for the session.
 	 */
-	requestEnd(settings: GateSettings, api: string): void {
+	requestEnd(settings: GateSettings, { api, diagnostics }: AssistantMessage): void {
 		const captures = this.window;
 		this.window = undefined;
 		this.snapshot = undefined;
 		if (!captures || !this.gateFor(settings, api).open) return;
+		// Anthropic can resend even with provider retries off. The rejection may be the only response
+		// if the resend never reaches HTTP, so discard this window before counting its responses.
+		if (
+			api === "anthropic-messages" &&
+			diagnostics?.some(
+				({ type }) => type === "anthropic_thread_fallback" || type === "anthropic_strict_tools_fallback",
+			)
+		)
+			return;
 		if (captures.length > 1) {
 			this.closedReason = "several responses arrived for one request";
 			return;
