@@ -28,18 +28,20 @@ export function defaultConfig(): RetryConfig {
 	};
 }
 
-/** Integer settings with their accepted ranges; `maxBackoffMs` is additionally raised to `baseDelayMs`. */
-const RANGES = {
-	maxRetries: { min: 0, max: 1000 },
-	baseDelayMs: { min: 100, max: 3_600_000 },
-	maxBackoffMs: { min: 100, max: 86_400_000 },
-	maxRetryAfterMs: { min: 0, max: 86_400_000 },
-} as const;
+type IntKey = "maxRetries" | "baseDelayMs" | "maxBackoffMs" | "maxRetryAfterMs";
 
-const KNOWN_KEYS = new Set(["enabled", ...Object.keys(RANGES), "patterns"]);
+/** Integer settings with their accepted ranges; `maxBackoffMs` is additionally raised to `baseDelayMs`. */
+const INT_RANGES: readonly [IntKey, number, number][] = [
+	["maxRetries", 0, 1000],
+	["baseDelayMs", 100, 3_600_000],
+	["maxBackoffMs", 100, 86_400_000],
+	["maxRetryAfterMs", 0, 86_400_000],
+];
+
+const KNOWN_KEYS = new Set(["enabled", "maxRetries", "baseDelayMs", "maxBackoffMs", "maxRetryAfterMs", "patterns"]);
 const PATTERN_KEYS = ["retryable", "nonRetryable"] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -67,17 +69,23 @@ function compilePatterns(value: unknown, path: string, warn: (message: string) =
 	return patterns;
 }
 
-/**
- * Parses the configuration file content. Every problem produces one warning and falls back to the default of that
- * field only. `text` is undefined when the file does not exist.
- */
-function parseConfig(text: string | undefined, source: string): { config: RetryConfig; warnings: string[] } {
+/** Reads and parses the file at `path`; a missing file yields the defaults without a warning. */
+export async function loadConfig(path: string): Promise<{ config: RetryConfig; warnings: string[] }> {
 	const config = defaultConfig();
 	const warnings: string[] = [];
 	const warn = (message: string): void => {
-		warnings.push(`pi-retry: ${source}: ${message}`);
+		warnings.push(`pi-retry: ${path}: ${message}`);
 	};
-	if (text === undefined) return { config, warnings };
+	let text: string;
+	try {
+		text = await readFile(path, "utf8");
+	} catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+			warnings.push(`pi-retry: cannot read ${path}: ${errorMessage(error)}; using defaults`);
+		}
+		return { config, warnings };
+	}
+
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
@@ -96,7 +104,7 @@ function parseConfig(text: string | undefined, source: string): { config: RetryC
 	if (typeof enabled === "boolean") config.enabled = enabled;
 	else if (enabled !== undefined) warn(`enabled: expected true or false; using ${config.enabled}`);
 
-	for (const [key, { min, max }] of Object.entries(RANGES) as [keyof typeof RANGES, { min: number; max: number }][]) {
+	for (const [key, min, max] of INT_RANGES) {
 		const value = json[key];
 		if (value === undefined) continue;
 		if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) config[key] = value;
@@ -111,7 +119,7 @@ function parseConfig(text: string | undefined, source: string): { config: RetryC
 
 	if (isRecord(patterns)) {
 		for (const key of Object.keys(patterns)) {
-			if (!(PATTERN_KEYS as readonly string[]).includes(key)) warn(`patterns.${key}: unknown setting ignored`);
+			if (key !== "retryable" && key !== "nonRetryable") warn(`patterns.${key}: unknown setting ignored`);
 		}
 		for (const key of PATTERN_KEYS) {
 			if (patterns[key] !== undefined) config.patterns[key] = compilePatterns(patterns[key], `patterns.${key}`, warn);
@@ -121,19 +129,4 @@ function parseConfig(text: string | undefined, source: string): { config: RetryC
 	}
 
 	return { config, warnings };
-}
-
-/** Reads and parses the file at `path`; a missing file yields the defaults without a warning. */
-export async function loadConfig(path: string): Promise<{ config: RetryConfig; warnings: string[] }> {
-	let text: string | undefined;
-	try {
-		text = await readFile(path, "utf8");
-	} catch (error) {
-		if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-			const result = parseConfig(undefined, path);
-			result.warnings.push(`pi-retry: cannot read ${path}: ${errorMessage(error)}; using defaults`);
-			return result;
-		}
-	}
-	return parseConfig(text, path);
 }
