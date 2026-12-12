@@ -97,15 +97,18 @@ function usable(delayMs: number | undefined): delayMs is number {
 	return delayMs !== undefined && Number.isFinite(delayMs) && delayMs > 0;
 }
 
-function hint(delayMs: number | undefined, source: string): Hint | undefined {
-	return usable(delayMs) ? { delayMs: Math.round(delayMs), source } : undefined;
-}
+type Candidate = (delayMs: number | undefined, source: string) => Hint | undefined;
 
 /**
  * Reads a hint from response headers. `retry-after-ms` and `retry-after` apply to every error status; the
  * window-reset headers describe quota windows and apply only to a 429.
  */
-function headerHint(headers: Readonly<Record<string, string>>, status: number, now: number): Hint | undefined {
+function headerHint(
+	headers: Readonly<Record<string, string>>,
+	status: number,
+	now: number,
+	hint: Candidate,
+): Hint | undefined {
 	const lower = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
 	const read = (name: string): string | undefined => lower.get(name);
 
@@ -128,7 +131,8 @@ function headerHint(headers: Readonly<Record<string, string>>, status: number, n
 		.filter(([name]) => /^anthropic-ratelimit-[a-z-]+-reset$/.test(name))
 		.map(([, value]) => parseTimestamp(value, now))
 		.filter(usable);
-	if (anthropic.length > 0) return hint(Math.max(...anthropic), "header anthropic-ratelimit-reset");
+	const latest = hint(Math.max(...anthropic), "header anthropic-ratelimit-reset");
+	if (latest) return latest;
 	for (const name of ["x-ratelimit-reset", "ratelimit-reset"]) {
 		const value = read(name);
 		const found = value === undefined ? undefined : hint(parseReset(value, now), `header ${name}`);
@@ -138,7 +142,11 @@ function headerHint(headers: Readonly<Record<string, string>>, status: number, n
 }
 
 /** Reads `retryAfterMs`, `retryAfter` or `retryDelay` from diagnostic details, with the matching header's units. */
-function diagnosticHint(diagnostics: readonly AssistantMessageDiagnostic[], now: number): Hint | undefined {
+function diagnosticHint(
+	diagnostics: readonly AssistantMessageDiagnostic[],
+	now: number,
+	hint: Candidate,
+): Hint | undefined {
 	for (const diagnostic of diagnostics) {
 		const details = diagnostic.details;
 		if (!details) continue;
@@ -207,20 +215,21 @@ const TEXT_FORMS: readonly TextForm[] = [
 ];
 
 /** Reads a hint from the error text. */
-function textHint(text: string, now: number): Hint | undefined {
+function textHint({ text, now, ultraAllowance }: HintInput, hint: Candidate): Hint | undefined {
 	for (const form of TEXT_FORMS) {
-		const value = form.pattern.exec(text)?.[1];
-		const found = value === undefined ? undefined : hint(form.parse(value, now), form.source);
-		if (found) return found;
+		for (const [, value] of text.matchAll(new RegExp(form.pattern, "gi"))) {
+			const found = value === undefined ? undefined : hint(form.parse(value, now), form.source);
+			if (found) return found;
+			if (!ultraAllowance) break;
+		}
 	}
 	return undefined;
 }
 
 interface HintInput {
+	ultraAllowance: boolean;
 	/** Headers of the failed request's error response, with its status, when the capture gate allowed them. */
 	capture?: { status: number; headers: Readonly<Record<string, string>> } | undefined;
-	/** Shortest captured header hint accepted; shorter header hints are ignored so diagnostics and text can decide. */
-	minHeaderDelayMs?: number | undefined;
 	diagnostics?: readonly AssistantMessageDiagnostic[] | undefined;
 	text: string;
 	now: number;
@@ -228,15 +237,16 @@ interface HintInput {
 
 /** Headers first, then diagnostics, then the error text. */
 export function extractHint(input: HintInput): Hint | undefined {
-	const fromHeader = input.capture && headerHint(input.capture.headers, input.capture.status, input.now);
-	const acceptedHeader =
-		fromHeader && (input.minHeaderDelayMs === undefined || fromHeader.delayMs >= input.minHeaderDelayMs)
-			? fromHeader
-			: undefined;
+	// Google sends a default Retry-After even without a reset. Skip it (and relayed equivalents)
+	// before choosing a source, so a real reset further down the list can still win.
+	const hint: Candidate = (delayMs, source) => {
+		if (!usable(delayMs) || (input.ultraAllowance && delayMs < 300_000)) return undefined;
+		return { delayMs: Math.round(delayMs), source };
+	};
 	return (
-		acceptedHeader ??
-		(input.diagnostics && diagnosticHint(input.diagnostics, input.now)) ??
-		textHint(input.text, input.now)
+		(input.capture && headerHint(input.capture.headers, input.capture.status, input.now, hint)) ??
+		(input.diagnostics && diagnosticHint(input.diagnostics, input.now, hint)) ??
+		textHint(input, hint)
 	);
 }
 

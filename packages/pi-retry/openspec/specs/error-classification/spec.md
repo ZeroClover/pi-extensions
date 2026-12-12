@@ -6,11 +6,11 @@ Assigns every failed model request a category and a retry decision, so that dete
 ## Requirements
 
 ### Requirement: Classification inputs
-A failed model request SHALL be classified from the assistant message's error text, provider, adapter API, diagnostics, and any error-status HTTP capture for that request. Only a message with stop reason `error` is classified; aborted and successful messages SHALL never be classified or retried.
+A failed model request SHALL be classified from the assistant message's error text, provider, API, diagnostics, and any error-status HTTP capture attributable to that request under the retry-hints gate. Only a message with stop reason `error` is classified; aborted and successful messages SHALL never be classified or retried.
 
 #### Scenario: Inputs consulted
 - **WHEN** a failure is classified
-- **THEN** the inputs are the error text, the provider id, the adapter API, the diagnostics fields `details.status`, `details.errorCode` (Bedrock), `details.error.code` and `details.error.type` (pi-messages' parsed provider error object) and `error.code` (the thrown exception's code) when present, and the status and headers captured through `after_provider_response` when that event fired with status 400 or higher for this request
+- **THEN** the inputs are the error text, the provider id, the API, the diagnostics fields `details.status`, `details.errorCode` (Bedrock), `details.error.code` and `details.error.type` (pi-messages' parsed provider error object) and `error.code` (the thrown exception's code) when present, and the status and headers captured through `after_provider_response` only when an attributable response has status 400 or higher
 
 #### Scenario: Error text only
 - **WHEN** an assistant message has stop reason `error`, the text `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your organization's rate limit"}}` and no diagnostics
@@ -27,6 +27,10 @@ A failed model request SHALL be classified from the assistant message's error te
 #### Scenario: Aborted message
 - **WHEN** an assistant message has stop reason `aborted`
 - **THEN** no classification is made and no retry is scheduled
+
+#### Scenario: Anthropic resend fails without a response
+- **WHEN** an Anthropic thread or strict-tool fallback leaves only the rejected attempt's HTTP 400 in the capture window and the final error is `Connection error.`
+- **THEN** the category is `transport`, not `invalid_request`, and the failure is retryable without using the rejected attempt's headers
 
 ### Requirement: Category taxonomy
 Each failure SHALL receive exactly one category: `rate_limit`, `overloaded`, `server_error`, `timeout`, `transport`, `quota`, `auth`, `not_found`, `invalid_request`, `content_policy`, `context_overflow`, or `unknown`.
@@ -123,7 +127,7 @@ An HTTP status SHALL be taken from the captured response or diagnostics when ava
 - **AND** a user pattern such as `Proxy response` in `patterns.retryable` makes them retryable, under the usual retry decision: a matching `patterns.nonRetryable` entry or a hint above the acceptance limit still stops the failure
 
 ### Requirement: Provider vocabulary
-The classifier SHALL recognise the error wording of every provider API Pi ships (Anthropic, OpenAI Completions/Responses/Codex, Google Generative AI/Vertex/Interactions, Bedrock, Mistral), of common gateways (OpenRouter, LiteLLM proxy including its exception class names, gRPC status names), of subscription usage limits, of Zhipu/Z.ai's documented business codes, and every pattern of Pi's own retryable and non-retryable lists (checked against Pi 1.10). The vocabulary SHALL be kept as reviewable tables with a source note per group.
+The classifier SHALL recognise errors from all Pi APIs (Anthropic, OpenAI Completions/Responses/Codex, Google Generative AI/Vertex/Interactions, Bedrock, Mistral), common gateways (OpenRouter, LiteLLM including exception classes, gRPC statuses), subscription limits, Zhipu/Z.ai business codes and every pattern in Pi 1.10's retryable and non-retryable lists. Vocabulary tables SHALL include source notes per group.
 
 #### Scenario: Anthropic error types
 - **WHEN** the error text contains one of `rate_limit_error`, `overloaded_error`, `authentication_error`, `permission_error`, `not_found_error`, `invalid_request_error`, `request_too_large`, `api_error`
@@ -143,6 +147,7 @@ The classifier SHALL recognise the error wording of every provider API Pi ships 
 - **THEN** `429 You've reached your monthly Google AI Ultra allowance in third-party apps. Learn more: https://ai.dev/connect`, `429 You've reached today's usage limit. Learn more: https://ai.dev/connect`, and `429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached. Use a Gemini API key until then. Learn more: https://ai.dev/connect` classify as `quota` and are not retryable without an accepted reset hint, although the status is 429 and Google's text may say `rate limit exceeded`
 - **AND** `429 Rate limit exceeded (tokens per month) Monthly Google AI Ultra allowance reached (resets in 7m). Use a Gemini API key until then. Learn more: https://ai.dev/connect` classifies as `quota` with a 7-minute hint and is retryable when `maxRetryAfterMs` accepts 7 minutes, whereas `Resets in 12d 4h.` or `(resets in 5h 18m)` stops with the acceptance limit reason under the 30-minute default
 - **AND** `429 Rate limit exceeded (limit: 0 requests per day) gemini-foo is not available on the Google AI Ultra plan. Choose another model.` (as well as the HTTP 400 form) classifies as `auth` and is not retryable, even on HTTP 429 and even when a retry hint is present
+- **AND** `Your Google account does not have an eligible Google AI Ultra plan` is `auth` even on HTTP 402 with a short retry hint
 - **AND** a per-minute `google-interactions` HTTP 429 such as `429 Rate limit exceeded` without allowance or plan-exclusion wording stays `rate_limit` and retryable
 
 #### Scenario: Complete request size identifiers

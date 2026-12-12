@@ -160,7 +160,7 @@ export class RetryController {
 	 * count for the settlement that follows; aborts reset it silently.
 	 */
 	messageEnd(message: AssistantMessage, settings: GateSettings): string | undefined {
-		this.capture.requestEnd(settings, message.api);
+		this.capture.requestEnd(settings, message);
 		this.pending = undefined;
 		if (message.stopReason === "error") return undefined;
 		const attempt = this.attempt;

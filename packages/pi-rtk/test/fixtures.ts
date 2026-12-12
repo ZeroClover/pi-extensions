@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { type TempBin, tempBin } from "../../../tools/e2e/src/index.ts";
 
@@ -86,10 +86,10 @@ export interface StubCall {
 }
 
 /**
- * Stand-ins for pi-unified-exec's `exec_command` and pi-background-tasks' `bg_run`, with their input fields. They
- * record what they would run instead of running it.
+ * Record adapted inputs without executing model commands. For directory probes, spawn pwd with
+ * pi-unified-exec's cwd selection so the result reports where the child actually ran.
  */
-export function stubTools(calls: StubCall[]): ToolDefinition[] {
+export function stubTools(calls: { push(call: StubCall): void }): ToolDefinition[] {
 	const execCommand = defineTool({
 		name: "exec_command",
 		label: "Exec",
@@ -100,8 +100,12 @@ export function stubTools(calls: StubCall[]): ToolDefinition[] {
 			shell: Type.Optional(Type.Union([Type.String(), Type.Boolean()], { description: "Shell" })),
 			tty: Type.Optional(Type.Boolean({ description: "PTY" })),
 		}),
-		async execute(_id, params) {
+		async execute(_id, params, _signal, _update, ctx) {
 			calls.push({ tool: "exec_command", input: { ...params } });
+			if (params.cmd === "rtk pwd -P" || params.cmd === "pwd -P") {
+				const { stdout } = await run("pwd", ["-P"], { cwd: params.workdir || ctx.cwd });
+				return { content: [{ type: "text", text: stdout.trimEnd() }], details: undefined };
+			}
 			return { content: [{ type: "text", text: `exec_command ran: ${params.cmd}` }], details: undefined };
 		},
 	});
@@ -109,13 +113,21 @@ export function stubTools(calls: StubCall[]): ToolDefinition[] {
 		name: "bg_run",
 		label: "Background",
 		description: "Run a command in the background",
-		parameters: Type.Object({ command: Type.String({ description: "Command" }) }),
+		parameters: Type.Object({
+			command: Type.String({ description: "Command" }),
+			cwd: Type.Optional(Type.String({ description: "Working directory" })),
+		}),
 		async execute(_id, params) {
 			calls.push({ tool: "bg_run", input: { ...params } });
 			return { content: [{ type: "text", text: `bg_run ran: ${params.command}` }], details: undefined };
 		},
 	});
 	return [execCommand, bgRun];
+}
+
+/** Loaded through Pi's package loader so the tool has the package's real registration metadata. */
+export function registerStubTools(pi: ExtensionAPI): void {
+	for (const tool of stubTools({ push: (call) => pi.events.emit("stub:call", call) })) pi.registerTool(tool);
 }
 
 /** `PATH` without any directory that holds an `rtk`, so that rtk is missing for the session. */
