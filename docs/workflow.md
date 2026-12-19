@@ -13,7 +13,7 @@ Two roots exist, and the CLI picks the nearest one above the working directory:
 
 Always run `openspec` from the directory in the table; from the repository root, a package change would land in the wrong root. Check with `openspec context --json` when unsure: `root.path` must be the package directory for package work.
 
-The workflow is the standard OpenSpec one, available as skills in `.agents/skills/` (`openspec-propose`, `openspec-apply-change`, `openspec-archive-change`, ...) and through the matching `.claude/skills/` links in Claude Code:
+The workflow is the standard OpenSpec one, available through the user-level OpenSpec skills (`openspec-propose`, `openspec-apply-change`, `openspec-archive-change`, ...):
 
 1. Propose: creates `openspec/changes/<change>/` with `proposal.md`, spec deltas, `design.md`, `tasks.md`. Stop and let the user review.
 2. Apply: implement the tasks, checking them off as they are verified.
@@ -33,7 +33,7 @@ Start on the current Pi target ("Track the latest Pi").
    openspec init packages/<name> --tools none --no-animation
    ```
 
-   `--tools none` keeps agent command and skill files at the repository root only; never generate harness files inside a package. Then fill `packages/<name>/openspec/config.yaml`:
+   `--tools none` skips agent command and skill files; OpenSpec skills are installed at the user level, so never generate harness files in this repository. Then fill `packages/<name>/openspec/config.yaml`:
 
    ```yaml
    schema: spec-driven

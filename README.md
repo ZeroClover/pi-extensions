@@ -48,8 +48,7 @@ Extensions are developed and tested against Pi's latest stable release and do no
 ├── .github/workflows/      CI checks and the release workflow
 ├── docs/                   architecture, conventions, workflow, releases, and Pi reference
 ├── openspec/               OpenSpec root for repository-wide changes (packages have their own)
-├── .agents/skills/         project skills: pi-extension-dev plus the OpenSpec workflows
-├── .claude/                Claude Code commands and skills for OpenSpec (generated)
+├── .agents/skills/         project skills: pi-extension-dev
 ├── AGENTS.md               rules and index for AI agents; CLAUDE.md is only `@AGENTS.md`
 ├── package.json            workspace root: shared tooling only, no runtime code
 ├── tsconfig.json           strict TypeScript settings and typecheck entry across packages and tools
