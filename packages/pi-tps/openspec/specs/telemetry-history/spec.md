@@ -72,7 +72,7 @@ Each request record SHALL be emitted on `pi-tps:telemetry` when its request sett
 - **THEN** the `pi-tps:run` payload equals the persisted record
 
 ### Requirement: Per-model averages
-The system SHALL keep per serving provider and model a TPS average, a burst throughput average and a TTFT average over the settled requests on the branch in chronological order. A settled non-burst request with at least 1 s of generation time SHALL contribute its generation rate, a settled burst request its throughput, and every settled request its TTFT, each only when positive. Aborted requests SHALL NOT contribute. The record format SHALL stay at version 2.
+The system SHALL keep per serving provider and model a TPS average, a burst throughput average and a TTFT average over the settled requests on the branch in chronological order. A settled non-burst request with at least 1 s of generation time SHALL contribute its generation rate, a settled request without a generation rate its throughput when it recorded one (burst or not) to the burst throughput average, and every settled request its TTFT, each only when positive. Aborted requests SHALL NOT contribute. The record format SHALL stay at version 2.
 
 #### Scenario: Tool call too short to rate
 - **WHEN** a model's settled requests are a 10 s answer at 50 tok/s and a tool call with 0.4 s of generation time
@@ -93,6 +93,18 @@ The system SHALL keep per serving provider and model a TPS average, a burst thro
 #### Scenario: Burst and streamed requests
 - **WHEN** a model has a burst average and then streams a request with a generation rate
 - **THEN** the TPS average exists and the readout shows it instead of the burst average
+
+#### Scenario: Model behind a slow buffer
+- **WHEN** a model's only settled request was not a burst, had no generation rate and recorded a throughput of 57 tok/s
+- **THEN** the model has a burst throughput average of 57 and no TPS average, and the idle readout shows `x̄↯57.0 TPS`
+
+#### Scenario: Short call of a rated model
+- **WHEN** a model with a TPS average of 60 settles a 60-token tool call without a generation rate and with a throughput of 21 tok/s
+- **THEN** the TPS average stays 60 and the readout keeps showing it, while the model's burst throughput average includes 21
+
+#### Scenario: Record without a throughput
+- **WHEN** the branch holds a record written before this change with neither a rate nor a throughput
+- **THEN** it contributes only its TTFT
 
 ### Requirement: Averages are smoothed
 The first ten samples of an average SHALL form their arithmetic mean. From the eleventh sample on, each sample SHALL first be clamped to the range from a third of to three times the current average and then folded in as `average + 0.1 × (sample − average)`. An average SHALL be updated when its request settles, before the next readout.

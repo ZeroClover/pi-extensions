@@ -7,6 +7,18 @@ const STALL_GAP_MS = 500;
 const LIVE_WINDOW_MS = 5000;
 const LIVE_MIN_COUNTED_MS = 1500;
 const BACKLOG_WINDOW_MS = 300;
+/** A window opened by output extends in steps, up to 1.5 s, while output arrives this much faster than the pace. */
+const BACKLOG_STEP_MS = 100;
+const BACKLOG_MIN_STEPS = BACKLOG_WINDOW_MS / BACKLOG_STEP_MS;
+const BACKLOG_MAX_STEPS = 15;
+const BACKLOG_DRAIN_FACTOR = 2.5;
+/** Counted output from which the request's own pace is known. */
+const BACKLOG_REFERENCE_MS = 1000;
+/** Without a known pace, the output that follows a drop shows it: at least 600 ms, at most 1.5 s. */
+const BACKLOG_FOLLOW_MIN_MS = 600;
+const BACKLOG_FOLLOW_STEPS = 15;
+const BACKLOG_BINS = BACKLOG_MAX_STEPS + BACKLOG_FOLLOW_STEPS;
+const BACKLOG_BINS_MS = BACKLOG_BINS * BACKLOG_STEP_MS;
 const MIN_SETTLED_SPAN_MS = 1000;
 const BURST_BATCH_GAP_MS = 1;
 const BURST_MIN_BATCHES = 5;
@@ -91,12 +103,79 @@ type StreamKind = "thinking" | "text" | "toolcall";
 type LiveFigures = Omit<LiveSnapshot, "average">;
 type EndResult = undefined | "errored" | { record: RequestRecord; calibration?: CalibrationSamples };
 
+/** Output arrivals after a backlog window opened, by `BACKLOG_STEP_MS`. */
+interface BacklogBins {
+	tokens: Float64Array;
+	ms: Float64Array;
+}
+
+/** The time after a phase start or a stall in which arriving output was generated earlier. Tokens are uncalibrated. */
+interface BacklogWindow {
+	at: number;
+	/** Provisional for the current window: derived again from `bins` at every snapshot and once more on commit. */
+	end: number;
+	/** The opening delta and those read together with it. */
+	opening: number;
+	afterStall: boolean;
+	/** Tokens per ms of the output counted before the window, once there is enough of it. */
+	reference: number | undefined;
+	/** Absent for windows opened by thinking, whose length is fixed. */
+	bins: BacklogBins | undefined;
+	/** Intervals that ended after the bins. */
+	laterTokens: number;
+	laterMs: number;
+}
+
 interface LiveInterval {
 	from: number;
 	to: number;
 	tokens: number;
 	thinking: boolean;
-	floor: number;
+	window: BacklogWindow;
+}
+
+/** Spreads an interval's tokens and time over the bins; false when it ends after them. */
+function addToBins(bins: BacklogBins, at: number, interval: LiveInterval): boolean {
+	const from = interval.from - at;
+	const to = interval.to - at;
+	if (to > BACKLOG_BINS_MS) return false;
+	for (let i = Math.floor(from / BACKLOG_STEP_MS); i < BACKLOG_BINS && i * BACKLOG_STEP_MS < to; i++) {
+		const inside = Math.min(to, (i + 1) * BACKLOG_STEP_MS) - Math.max(from, i * BACKLOG_STEP_MS);
+		bins.tokens[i] = (bins.tokens[i] ?? 0) + (interval.tokens * inside) / (to - from);
+		bins.ms[i] = (bins.ms[i] ?? 0) + inside;
+	}
+	return true;
+}
+
+function sumSteps(values: Float64Array, from: number, to: number): number {
+	let sum = 0;
+	for (let i = from; i < to; i++) sum += values[i] ?? 0;
+	return sum;
+}
+
+/** How many steps a backlog window lasts, judged by the arrivals since it opened. */
+function backlogSteps({ tokens, ms }: BacklogBins, reference: number | undefined): number {
+	let steps = BACKLOG_MIN_STEPS;
+	if (reference !== undefined) {
+		// Judged over the full span even while it fills, so that a few early deltas cannot extend the window.
+		const limit = BACKLOG_DRAIN_FACTOR * reference * BACKLOG_WINDOW_MS;
+		for (let end = BACKLOG_MIN_STEPS; end <= BACKLOG_MAX_STEPS; end++) {
+			if (sumSteps(tokens, end - BACKLOG_MIN_STEPS, end) > limit) steps = end;
+		}
+		return steps;
+	}
+	let largest = BACKLOG_DRAIN_FACTOR;
+	for (let end = BACKLOG_MIN_STEPS + 1; end <= BACKLOG_MAX_STEPS; end++) {
+		const followMs = sumSteps(ms, end, end + BACKLOG_FOLLOW_STEPS);
+		if (followMs < BACKLOG_FOLLOW_MIN_MS) break;
+		const before = sumSteps(tokens, BACKLOG_MIN_STEPS, end) / sumSteps(ms, BACKLOG_MIN_STEPS, end);
+		const after = sumSteps(tokens, end, end + BACKLOG_FOLLOW_STEPS) / followMs;
+		if (before > largest * after) {
+			largest = before / after;
+			steps = end;
+		}
+	}
+	return steps;
 }
 
 class ActiveRequest {
@@ -115,11 +194,15 @@ class ActiveRequest {
 	readonly intervals: LiveInterval[] = [];
 	intervalHead = 0;
 	lastArrivalAt: number | undefined;
-	lastFloor = 0;
-	lastPushed = false;
-	/** Running counted output totals for non-thinking settlement. */
+	window: BacklogWindow | undefined;
+	/** The latest interval while same-read deltas can still merge into it. */
+	tail: LiveInterval | undefined;
+	/** Running output totals outside backlog windows, complete up to the current window. */
 	countedOutTokens = 0;
 	countedOutMs = 0;
+	/** Output totals inside the backlog windows that stalls opened. */
+	stallBacklogTokens = 0;
+	stallBacklogMs = 0;
 	/** Online burst detection state: batches, span, arriving total, and bounded 100 ms cluster queue. */
 	outputBatches = 0;
 	lastOutputAt: number | undefined;
@@ -170,20 +253,58 @@ class ActiveRequest {
 		return block;
 	}
 
-	/** Commits the last counted output interval once no further same-read deltas can merge into it. */
+	/** Adds the last output interval to its window once no further same-read deltas can merge into it. */
 	finalizeTail(): void {
-		if (!this.lastPushed) return;
-		const iv = this.intervals[this.intervals.length - 1];
-		if (iv && !iv.thinking) {
-			const start = Math.max(iv.from, iv.floor);
-			if (iv.to > start) {
-				const length = iv.to - iv.from;
-				const inside = iv.to - start;
-				this.countedOutTokens += length > 0 ? (iv.tokens * inside) / length : iv.tokens;
-				this.countedOutMs += inside;
-			}
+		const { tail, window } = this;
+		this.tail = undefined;
+		if (!tail || !window?.bins || addToBins(window.bins, window.at, tail)) return;
+		window.laterTokens += tail.tokens;
+		window.laterMs += tail.to - tail.from;
+	}
+
+	/** Derives the current window's end from the output so far, the unfinished tail included; returns its steps. */
+	updateWindowEnd(): number {
+		const { tail, window } = this;
+		if (!window?.bins) return BACKLOG_MIN_STEPS;
+		let { bins } = window;
+		if (tail) {
+			bins = { tokens: bins.tokens.slice(), ms: bins.ms.slice() };
+			addToBins(bins, window.at, tail);
 		}
-		this.lastPushed = false;
+		const steps = backlogSteps(bins, window.reference);
+		window.end = window.at + steps * BACKLOG_STEP_MS;
+		return steps;
+	}
+
+	/** Fixes the current window's end and adds its output to the totals. */
+	commitWindow(): void {
+		this.finalizeTail();
+		const steps = this.updateWindowEnd();
+		const { window } = this;
+		this.window = undefined;
+		if (!window?.bins) return;
+		this.countedOutTokens += sumSteps(window.bins.tokens, steps, BACKLOG_BINS) + window.laterTokens;
+		this.countedOutMs += sumSteps(window.bins.ms, steps, BACKLOG_BINS) + window.laterMs;
+		if (!window.afterStall) return;
+		this.stallBacklogTokens += window.opening + sumSteps(window.bins.tokens, 0, steps);
+		this.stallBacklogMs += sumSteps(window.bins.ms, 0, steps);
+		// The deltas merged into the last read took time, but no interval covers it.
+		const { lastArrivalAt = 0, lastAt = 0 } = this;
+		this.stallBacklogMs += Math.max(0, Math.min(lastAt, window.end) - lastArrivalAt);
+	}
+
+	openWindow(at: number, tokens: number, thinking: boolean, afterStall: boolean): void {
+		this.commitWindow();
+		this.window = {
+			at,
+			end: at + BACKLOG_WINDOW_MS,
+			opening: tokens,
+			afterStall,
+			reference: this.countedOutMs >= BACKLOG_REFERENCE_MS ? this.countedOutTokens / this.countedOutMs : undefined,
+			bins: thinking ? undefined : { tokens: new Float64Array(BACKLOG_BINS), ms: new Float64Array(BACKLOG_BINS) },
+			laterTokens: 0,
+			laterMs: 0,
+		};
 	}
 
 	estimate(stream: StreamKind, text: string): number {
@@ -317,7 +438,9 @@ export class Measurement {
 			request.inStall = false;
 		}
 
-		recordArrival(request, now, isThinking, arrived, counted, samePhase && gap < BURST_BATCH_GAP_MS);
+		if (!samePhase || gap >= BURST_BATCH_GAP_MS) recordRead(request, now, isThinking, arrived, counted, samePhase);
+		else if (request.tail) request.tail.tokens += arrived;
+		else if (request.window) request.window.opening += arrived;
 		request.lastPhase = request.phase;
 		request.lastAt = now;
 
@@ -383,7 +506,7 @@ export class Measurement {
 		this.turnClosed = true;
 		const now = performance.now();
 		request.closeBlock(now);
-		request.finalizeTail();
+		request.commitWindow();
 		if (message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse") {
 			return settle(request, message, now, "settled");
 		}
@@ -391,30 +514,24 @@ export class Measurement {
 	}
 }
 
-function recordArrival(
+/** Records the first delta of a network read: an interval since the previous read, or the start of a backlog window. */
+function recordRead(
 	request: ActiveRequest,
 	now: number,
 	thinking: boolean,
 	tokens: number,
 	counted: boolean,
-	sameRead: boolean,
+	samePhase: boolean,
 ): void {
-	if (sameRead && request.lastArrivalAt !== undefined) {
-		if (request.lastPushed) {
-			const tail = request.intervals[request.intervals.length - 1];
-			if (tail) tail.tokens += tokens;
-		}
-		return;
-	}
+	const { window, lastArrivalAt } = request;
 	request.finalizeTail();
-	const floor = counted ? request.lastFloor : now + BACKLOG_WINDOW_MS;
-	const pushed = counted && request.lastArrivalAt !== undefined && now > floor;
-	if (pushed && request.lastArrivalAt !== undefined) {
-		request.intervals.push({ from: request.lastArrivalAt, to: now, tokens, thinking, floor });
+	if (counted && window && lastArrivalAt !== undefined) {
+		request.tail = { from: lastArrivalAt, to: now, tokens, thinking, window };
+		request.intervals.push(request.tail);
+	} else {
+		request.openWindow(now, tokens, thinking, samePhase);
 	}
 	request.lastArrivalAt = now;
-	request.lastFloor = floor;
-	request.lastPushed = pushed;
 
 	const cutoff = now - LIVE_WINDOW_MS;
 	const { intervals } = request;
@@ -441,6 +558,7 @@ function liveRate(
 		if (!request.block.streamed || (thinkingMs ?? 0) < LIVE_MIN_COUNTED_MS) return undefined;
 		return (thinkingTokens ?? 0) / ((thinkingMs ?? 0) / 1000);
 	}
+	request.updateWindowEnd();
 	const windowStart = now - LIVE_WINDOW_MS;
 	let tokens = 0;
 	let ms = 0;
@@ -448,16 +566,17 @@ function liveRate(
 	for (let i = intervals.length - 1; i >= intervalHead; i--) {
 		const iv = intervals[i];
 		if (!iv || iv.to <= windowStart) break;
-		const start = Math.max(iv.from, windowStart, iv.floor);
+		const start = Math.max(iv.from, windowStart, iv.window.end);
 		if (iv.to <= start) continue;
 		const length = iv.to - iv.from;
 		const inside = iv.to - start;
 		const scaled = iv.tokens * (iv.thinking ? thinkFactor : outFactor);
-		tokens += length > 0 ? (scaled * inside) / length : scaled;
+		tokens += (scaled * inside) / length;
 		ms += inside;
 	}
-	if (request.lastAt !== undefined && request.lastPhase === request.phase && now - request.lastAt < STALL_GAP_MS) {
-		ms += Math.max(0, now - Math.max(request.lastAt, request.lastFloor));
+	const { window, lastAt } = request;
+	if (window && lastAt !== undefined && request.lastPhase === request.phase && now - lastAt < STALL_GAP_MS) {
+		ms += Math.max(0, now - Math.max(lastAt, window.end));
 	}
 	return ms < LIVE_MIN_COUNTED_MS ? undefined : tokens / (ms / 1000);
 }
@@ -476,6 +595,23 @@ function classifyBurst(request: ActiveRequest, streamTokens: number, tps: number
 		return "cluster";
 	}
 	return tps !== undefined && tps > MAX_PLAUSIBLE_TPS ? "rate" : undefined;
+}
+
+/** Output of a request with a thinking phase that arrived in backlog windows opened by stalls, and its time. */
+function stallBacklog(
+	request: ActiveRequest,
+	outputTokens: number,
+	reasoning: number | undefined,
+	estimated: boolean,
+): { tokens: number; ms: number } {
+	if (request.arrivedOutput <= 0) return { tokens: 0, ms: 0 };
+	const share = request.stallBacklogTokens / request.arrivedOutput;
+	const ms = request.stallBacklogMs;
+	if (reasoning !== undefined) return { tokens: (outputTokens - reasoning) * share, ms };
+	// Without a reasoning count, the reported output and the calibration ratio learned from it can contain hidden
+	// reasoning, so a reported output is reduced by the raw estimate.
+	const estimate = request.stallBacklogTokens * (estimated ? (request.ratios.output ?? 1) : 1);
+	return { tokens: Math.min(estimate, outputTokens * share), ms };
 }
 
 function settle(
@@ -499,18 +635,22 @@ function settle(
 		thinkingTokens = Math.min(Math.round(estimatedThinking), outputTokens);
 	}
 	const visibleOutput = Math.max(0, outputTokens - (thinkingTokens ?? 0));
-	const generatedTokens = phaseObserved
-		? outputTokens
-		: request.arrivedOutput > 0
-			? ((outputTokens - (breakdown ?? 0)) * request.countedOutTokens) / request.arrivedOutput
-			: 0;
-	const generationMs = phaseObserved
-		? request.thinkingMs + request.outputSpanMs
-		: request.arrivedOutput > 0
-			? request.countedOutMs
-			: 0;
+	let generatedTokens = 0;
+	let generationMs = 0;
+	if (phaseObserved) {
+		const backlog = stallBacklog(request, outputTokens, breakdown, reportedOutput === undefined);
+		const remaining = outputTokens - backlog.tokens;
+		// Less than one token is no speed, typically what rounding leaves when all of the output was backlog. The margin
+		// keeps a whole token that floating-point sums put just below 1.
+		generatedTokens = remaining > 1 - 1e-6 ? remaining : 0;
+		generationMs = Math.max(0, request.thinkingMs + request.outputSpanMs - backlog.ms);
+	} else if (request.arrivedOutput > 0) {
+		generatedTokens = ((outputTokens - (breakdown ?? 0)) * request.countedOutTokens) / request.arrivedOutput;
+		generationMs = request.countedOutMs;
+	}
 
-	let tps = generationMs >= MIN_SETTLED_SPAN_MS ? generatedTokens / (generationMs / 1000) : undefined;
+	let tps =
+		generationMs >= MIN_SETTLED_SPAN_MS && generatedTokens > 0 ? generatedTokens / (generationMs / 1000) : undefined;
 	let outputTps =
 		request.outputSpanMs >= MIN_SETTLED_SPAN_MS ? visibleOutput / (request.outputSpanMs / 1000) : undefined;
 	let thinkingTps =
@@ -527,11 +667,10 @@ function settle(
 					: estimatedOutput
 			: estimatedOutput;
 	const burstReason = outcome === "settled" ? classifyBurst(request, burstTokens, tps) : undefined;
-	let throughputTps: number | undefined;
-	if (burstReason !== undefined) {
-		tps = outputTps = thinkingTps = undefined;
-		throughputTps = elapsedMs > 0 ? outputTokens / (elapsedMs / 1000) : undefined;
-	}
+	if (burstReason !== undefined) tps = outputTps = thinkingTps = undefined;
+	const unrated = outcome === "settled" && tps === undefined && burstTokens >= BURST_MIN_TOKENS;
+	const throughputTps =
+		(burstReason !== undefined || unrated) && elapsedMs > 0 ? outputTokens / (elapsedMs / 1000) : undefined;
 
 	const record: RequestRecord = {
 		timestamp: request.wallTime,

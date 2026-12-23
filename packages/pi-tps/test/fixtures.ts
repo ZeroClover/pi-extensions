@@ -1,3 +1,5 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect } from "vitest";
 import type { Pi } from "../../../tools/e2e/src/index.ts";
 import type { IdleSnapshot, LiveSnapshot, RequestRecord, RunRecord, StatusSnapshot } from "../src/telemetry.ts";
@@ -58,6 +60,29 @@ export function persistedRuns(pi: Pi): unknown[] {
 	return pi
 		.entries()
 		.flatMap((entry) => (entry.type === "custom" && entry.customType === ENTRY_TYPE ? [entry.data] : []));
+}
+
+/** The learned output calibration of a model in the newest version file under `agentDir`. */
+export async function newestOutputRatio(
+	agentDir: string,
+	key: string,
+): Promise<{ ratio: number; samples: number } | undefined> {
+	const dir = join(agentDir, "pi-tps-calibration");
+	const newest = (await readdir(dir))
+		.filter((name) => /^\d{10}\.json$/.test(name))
+		.sort()
+		.at(-1);
+	if (newest === undefined) return undefined;
+	const file: unknown = JSON.parse(await readFile(join(dir, newest), "utf8"));
+	if (typeof file !== "object" || file === null || !("models" in file)) return undefined;
+	const { models } = file;
+	if (typeof models !== "object" || models === null) return undefined;
+	const entry: unknown = Object.entries(models).find(([name]) => name === key)?.[1];
+	if (typeof entry !== "object" || entry === null || !("output" in entry)) return undefined;
+	const { output } = entry;
+	if (typeof output !== "object" || output === null || !("ratio" in output) || !("samples" in output)) return undefined;
+	const { ratio, samples } = output;
+	return typeof ratio === "number" && typeof samples === "number" ? { ratio, samples } : undefined;
 }
 
 /** A rate within ±30% of the scripted one: wide enough for scheduler delay on a slow runner (design D4). */

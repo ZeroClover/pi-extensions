@@ -1,0 +1,36 @@
+# Tasks
+
+End-to-end scenarios use `startPi` and the scripted provider (`docs/conventions.md`, "Tests"), with bands of ±30 %. A test for changed behaviour must fail on the code before its task; the old values given here come from the reference model of the design. A test that guards unchanged behaviour names the temporary edit that must make it fail. A check of live figures always asserts that such figures exist.
+
+## 1. Backlog window length (`src/measurement.ts`)
+
+- [x] 1.1 Replace the copied `floor` with the window object of design D3 at an unchanged 300 ms length: opening read, bins including the intervals inside the first 300 ms, whole intervals ending after 3 s in `later`, commit on replacement and at the end; leave `outputBacklogEnd` alone; verify that `pnpm vitest run packages/pi-tps` passes unchanged
+- [x] 1.2 Extend the window after a stall by the known-pace rule, with the unfinished tail interval overlaid for snapshots; verify with a new scenario in `test/measurement-stall.test.ts`: 250 tokens at 100 tok/s, a 2 s pause, 450 tokens at 450 tok/s, 150 tokens at 100 tok/s settles near 100 (old code: about 156), and live figures exist during the drain and after it, all near 100 (old code: up to 191); the existing stall test still passes
+- [x] 1.3 Extend the window without a known pace by the largest-drop rule; verify with a new scenario in `test/measurement.test.ts`: a 1 s pause, 400 tokens at 400 tok/s, 300 tokens at 60 tok/s settles near 60 (old code: about 102), and live figures exist after the drain, all near 60 (old code: up to 219)
+- [x] 1.4 Guard the finality of the window with a scenario of 480 tokens at 120 tok/s followed by 160 at 40 tok/s, which settles near 78 before and after the change; verify that it fails with a temporary edit that lets the drop search run to 4.5 s without the 3 s limit
+- [x] 1.5 Guard the burst criteria with a scenario of 100 tokens at 250 tok/s, 400 tokens at once and 150 tokens at 100 tok/s, marked `burst` with reason `cluster` before and after the change; verify that it fails with a temporary edit that leaves the output of the first 1.5 s out of the cluster windows
+- [x] 1.6 Update the README: "Live TPS", "Without a thinking phase", the TPS availability times, the limitation on answers under 1.3 s of output (an extended window needs up to 2.5 s), and the limitation on backlogs over 300 ms, which now names what still raises live and settled TPS: a drain longer than 1.5 s, at less than 2.5 times the pace, or followed by less than 600 ms of output, and, for the live figure only, a slow drain right after streamed thinking or at a stall with less than 1 s of counted output before it; check each statement against the code
+
+## 2. Settled rate after thinking (`src/measurement.ts`)
+
+- [x] 2.1 Leave the backlog windows opened by stalls out of `generatedTokens` and `generationMs` when a thinking phase was observed (design D4); verify with a new scenario in `test/measurement-thinking.test.ts`: 100 thinking tokens at 100 tok/s, 150 tokens at 100 tok/s, a 2 s pause, five flushes of 40 tokens without a pause between them, 150 tokens at 100 tok/s settles near 100 without `burst` (old code: about 151). Whether the flushes share one read depends on dispatch time, so the binding check of the opening read is "outage after thinking" in 4.3; confirm with a temporary log that 4.3 exercises it
+- [x] 2.2 Verify unreported hidden thinking: a first request with 1 s of hidden thinking, 500 tokens at 100 tok/s and `usage.output` 1500 calibrates the model; the script of 2.1 with 1 s of hidden thinking in place of the streamed one and `usage.output` 1500 then settles near 345 (1500 minus about 231 tokens over about 3.68 s), and fails with a temporary edit that uses the calibrated estimate or the visible output (about 219); 2 s of hidden thinking, ten flushes of 30 tokens 600 ms apart and `usage.output` 240 settle near 12 on a fresh model, and at no rate with a temporary edit that caps the raw estimate at `usage.output` alone
+- [x] 2.3 Update the README: "With a thinking phase", the limitation on live and settled rates with thinking, and `generationMs` / `generatedTokens` under "Event bus"; check each statement against the code
+
+## 3. Throughput without a rate (`src/measurement.ts`, `src/history.ts`)
+
+- [x] 3.1 Record `throughputTps` for settled, non-burst requests without a rate and with at least 50 output-stream tokens, and feed it into the burst throughput average (design D5); verify with new scenarios: ten groups of 30 tokens 600 ms apart, and ten flushes of 30 tokens 10 ms apart after a 1 s pause, each settle with `burst: false`, no `tps`, a `throughputTps` near output over elapsed time, and an idle footer with `x̄↯`; a following request of 150 tokens at 100 tok/s makes the footer show a TPS average without `↯`
+- [x] 3.2 Guard what must not change: a 20-token reply and an aborted request record no throughput, and the grouped request still calibrates (with `usage.output` twice the streamed tokens, a calibration snapshot with an output ratio near 2 exists in the agent directory); verify that each fails with a temporary edit: no token minimum, no outcome check, and marking requests without a rate as burst
+- [x] 3.3 Update the README: readout state 8, the `↯` rows of "Fields" and "Markers", "Averages" (what feeds the burst average), the limitations on answers without a rate of their own and on chunks 500 ms or more apart, and `throughputTps`, `burst` and `average.burstTps` under "Event bus"; check each statement against the code
+
+## 4. Verification
+
+- [x] 4.1 Record the release intent with `pnpm change --bump minor --summary "..." @zeroclover/pi-tps`, naming the changed settled rates and `throughputTps` on non-burst records; verify that `pnpm change status` lists it
+- [x] 4.2 Run `pnpm check` from the repository root; verify that it passes without new warnings
+- [x] 4.3 Repeat the accuracy experiment against the implementation in a real Pi TUI over HTTP (scripts in `_tmpwork/tps-accuracy/`; if absent, rebuild a local SSE server with known generation times): steady, coalesced, blackout, 10 % and 30 % loss, slow start, outage after thinking, 600 ms groups, and 600 tokens within 100 ms after 10 s, three runs each unless stated otherwise. Verify settled errors of at most 5 % for steady, coalesced up to 480 ms, blackout, slow start and the outage after thinking, a mean settled error of the 30 % loss runs below that of the 300 ms window on the same recordings (single runs vary widely, so at least 20 runs; about +15 % against +20 % is expected, see the risks in the design), live figures within 10 % of the true rate after the blackout and the slow start, and `↯` for the last two; report the table
+- [x] 4.4 Run `pnpm exec pi -ne -e ./packages/pi-tps` with a real model for one answer with thinking and one without; verify that the live figure appears about 1.8 s after output starts without thinking (with streamed thinking it is already visible from 1.5 s of thinking) and that the averages are plausible; report the figures
+
+## Workflow follow-up
+
+- Archive the change after review (`openspec archive exclude-slow-backlogs-from-tps` from `packages/pi-tps`).
+- Commit as `fix(pi-tps): exclude slow backlogs from the TPS`.
