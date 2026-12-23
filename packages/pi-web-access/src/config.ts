@@ -246,7 +246,7 @@ export class WebAccessState {
 				.filter(Boolean)
 				.join(", ");
 			lines.push(
-				`  ${entry.name} (${entry.type}${entry.model ? `, ${entry.model}` : ""}; ${source}): ${this.credentials.status(entry, registry)}`,
+				`  ${entry.name} (${entry.type}${entry.model ? `, ${entry.model}` : ""}; ${source}): ${this.credentials.status(entry, registry, PROVIDER_DEFINITIONS[entry.type].defaults.baseUrl)}`,
 				`    search (${searchCaps}), fetch (${fetchExtraction}); timeout ${entry.timeoutMs} ms`,
 			);
 		}

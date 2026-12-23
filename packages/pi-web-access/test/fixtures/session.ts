@@ -4,6 +4,8 @@ import { type Pi, reply, type StartOptions, startPi, text, toolCall } from "../.
 export const PACKAGE = "pi-web-access";
 /** The codemode loader, as a path `startPi` resolves under `packages/`. */
 export const CODEMODE = "pi-web-access/test/fixtures/codemode.ts";
+/** An extension whose gateway lists no models; `FIXTURE_GATEWAY_URL` is its base URL. */
+export const GATEWAY = "pi-web-access/test/fixtures/gateway.ts";
 
 export interface WebAccessOptions extends Partial<StartOptions> {
 	/** Written as `pi-web-access.json`; no file when omitted. */

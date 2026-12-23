@@ -109,9 +109,9 @@ Provider names are non-empty and contain no whitespace. Names in chains and rule
 | Key | Meaning |
 |---|---|
 | `type` | One of the types below. Required. |
-| `provider` | The Pi provider whose key, extra headers and base URL are reused (what `/login` or `models.json` defines). Required for the `sub2api-*` types; `deepseek` defaults to `deepseek`. |
+| `provider` | The Pi provider whose key, extra headers and base URL are reused (what `/login` or `models.json` defines). It needs no chat model, but without one, a `models.json` provider that authenticates through its `headers` alone also needs a placeholder `apiKey`. Headers set on a decision or image model entry are not reused; set them on the provider. Required for the `sub2api-*` types; `deepseek` defaults to `deepseek`. |
 | `model` | The model id sent to the gateway. Required for the `sub2api-*` types. |
-| `apiKey` | A key expression (below). When present it is used instead of the Pi provider's key. `exa` defaults to `$EXA_API_KEY`. |
+| `apiKey` | A key expression (below). When present it is used instead of the Pi provider's key and extra headers. `exa` defaults to `$EXA_API_KEY`. |
 | `baseUrl` | Overrides the endpoint base. |
 | `timeoutMs` | Integer 1000–600000; default 180000 for `sub2api-grok`, 60000 for every other type. |
 
@@ -132,7 +132,7 @@ Provider names are non-empty and contain no whitespace. Names in chains and rule
 
 `userLocation` is `{ "country": "US", "region": "…", "city": "…", "timezone": "…" }`, all optional.
 
-Endpoints: the `sub2api-*` types use the base URL of the Pi provider's models (`<base>/alpha/search`, `<base>/responses`; the Claude group's `<root>/v1/messages`). `deepseek` defaults to `https://api.deepseek.com/v1`, `exa` to `https://api.exa.ai`.
+Endpoints: the `sub2api-*` types use the base URL of the Pi provider's chat model (`<base>/alpha/search`, `<base>/responses`; the Claude group's `<root>/v1/messages`). When Pi lists no chat model for the provider, they use that of its first decision model, otherwise of its first image model, otherwise the provider's own. `deepseek` defaults to `https://api.deepseek.com/v1`, `exa` to `https://api.exa.ai`.
 
 ### Example
 

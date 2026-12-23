@@ -6,7 +6,7 @@ import { type Pi, type TempBin, tempBin } from "../../../tools/e2e/src/index.ts"
 import { alphaSearch, exaSearch, message, responsesStream, webSearchCall } from "./fixtures/backends.ts";
 import { cancelledSearch, command, reachMoment, runCount, slowVault } from "./fixtures/credentials.ts";
 import { type FixtureServer, startServer } from "./fixtures/server.ts";
-import { call, get, piProvider, startWebAccess } from "./fixtures/session.ts";
+import { call, GATEWAY, get, PACKAGE, piProvider, startWebAccess } from "./fixtures/session.ts";
 
 let pi: Pi | undefined;
 let server: FixtureServer;
@@ -162,6 +162,94 @@ describe("credentials", () => {
 				extra: undefined,
 				originator: "codex_cli_rs",
 			},
+		]);
+	});
+
+	// sub2api-providers: Sub2API credentials and endpoints come from Pi's provider (Pi provider without a chat model).
+	// provider-routing: Timeouts and cancellation.
+	it("reuses a Pi provider that has only decision or image models, or none", async () => {
+		server.route("/v1/alpha/search", alphaSearch([{ url: "https://go.dev/dl/" }]));
+		const base = `${server.url}/v1`;
+		const shared = { apiKey: "gw-key-0123456789", headers: { "X-Extra": "1" } };
+		const decision = { type: "classifier", id: "judge", api: "openai-decisions", contextWindow: 32_768, baseUrl: base };
+		const entry = { type: "sub2api-search", model: "gpt-test" };
+		pi = await startWebAccess({
+			extensions: [PACKAGE, GATEWAY],
+			env: { FIXTURE_GATEWAY_URL: base },
+			models: {
+				decisions: { ...shared, baseUrl: `${server.url}/elsewhere/v1`, models: [decision] },
+				images: { ...shared, models: [{ type: "image", id: "img", api: "openrouter-images", baseUrl: base }] },
+				empty: { ...shared, baseUrl: base },
+				slow: { baseUrl: base, oauth: "radius" },
+			},
+			auth: { slow: { type: "oauth", access: "expired", refresh: "r", expires: 1, gateway: server.url } },
+			config: {
+				providers: {
+					decisions: { ...entry, provider: "decisions" },
+					images: { ...entry, provider: "images" },
+					empty: { ...entry, provider: "empty" },
+					gateway: { ...entry, provider: "gateway" },
+					slow: { ...entry, provider: "slow", timeoutMs: 1000 },
+				},
+			},
+		});
+		const status = await command(pi);
+		for (const provider of ["decisions", "images", "empty", "gateway"]) {
+			expect(status).toContain(`${provider} (sub2api-search, gpt-test; Pi provider ${provider}): ready`);
+			const result = await call(pi, "web_search", { query: "go", provider });
+			expect(result.isError, result.text).toBe(false);
+		}
+		expect(
+			server.requests.map(({ path, headers: { authorization, "x-extra": extra } }) => ({ path, authorization, extra })),
+		).toEqual(
+			Array.from({ length: 4 }, () => ({
+				path: "/v1/alpha/search",
+				authorization: "Bearer gw-key-0123456789",
+				extra: "1",
+			})),
+		);
+		// Refreshing the sign-in takes longer than the attempt may.
+		server.route("/v1/oauth/token", { status: 500, text: "late", delayMs: 3000 });
+		const started = performance.now();
+		const slow = await call(pi, "web_search", { query: "go", provider: "slow" });
+		expect(slow.text).toBe("web_search: provider slow failed: timeout after 1000 ms");
+		expect(performance.now() - started).toBeLessThan(2000);
+	});
+
+	// web-access-configuration: Inspection command (Provider that Pi does not know, Provider without a base URL).
+	// sub2api-providers: Sub2API credentials and endpoints come from Pi's provider (Pi provider missing).
+	it("gives the same reason in the status and in the call for an entry without an endpoint, and runs no key command", async () => {
+		const marker = join(bin.dir, "ran");
+		server.route("/v1/alpha/search", alphaSearch([{ url: "https://go.dev/dl/" }]));
+		const entry = { type: "sub2api-search", model: "gpt-test" };
+		pi = await startWebAccess({
+			models: { bare: { apiKey: "gw-key-0123456789" } },
+			config: {
+				providers: {
+					typo: { ...entry, provider: "nope", apiKey: "own-key-0123456789" },
+					typoCommand: { ...entry, provider: "nope", apiKey: `!touch '${marker}'; echo own-key-0123456789` },
+					bare: { ...entry, provider: "bare" },
+					bareCommand: { ...entry, provider: "bare", apiKey: `!touch '${marker}'; echo own-key-0123456789` },
+					standalone: { ...entry, provider: "nope", apiKey: "own-key-0123456789", baseUrl: `${server.url}/v1` },
+				},
+			},
+		});
+		const status = await command(pi);
+		for (const [provider, reason] of [
+			["typo", 'Pi provider "nope" not found'],
+			["typoCommand", 'Pi provider "nope" not found'],
+			["bare", "no base URL"],
+			["bareCommand", "no base URL"],
+		] as const) {
+			expect(status).toMatch(new RegExp(`^ {2}${provider} \\(.*\\): failed: ${reason}$`, "m"));
+			const result = await call(pi, "web_search", { query: "go", provider });
+			expect(result.text).toBe(`web_search: provider ${provider} failed: ${reason}`);
+		}
+		expect(existsSync(marker)).toBe(false);
+		expect(server.requests).toEqual([]);
+		expect((await call(pi, "web_search", { query: "go", provider: "standalone" })).isError).toBe(false);
+		expect(server.requests.map(({ headers: { authorization } }) => authorization)).toEqual([
+			"Bearer own-key-0123456789",
 		]);
 	});
 
