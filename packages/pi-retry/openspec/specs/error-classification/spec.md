@@ -127,7 +127,7 @@ An HTTP status SHALL be taken from the captured response or diagnostics when ava
 - **AND** a user pattern such as `Proxy response` in `patterns.retryable` makes them retryable, under the usual retry decision: a matching `patterns.nonRetryable` entry or a hint above the acceptance limit still stops the failure
 
 ### Requirement: Provider vocabulary
-The classifier SHALL recognise errors from all Pi APIs (Anthropic, OpenAI Completions/Responses/Codex, Google Generative AI/Vertex/Interactions, Bedrock, Mistral), common gateways (OpenRouter, LiteLLM including exception classes, gRPC statuses), subscription limits, Zhipu/Z.ai business codes and every pattern in Pi 1.10's retryable and non-retryable lists. Vocabulary tables SHALL include source notes per group.
+The classifier SHALL recognise errors from all Pi APIs (Anthropic, OpenAI Completions/Responses/Codex, Google Generative AI/Vertex/Interactions, Bedrock, Mistral), common gateways (OpenRouter, LiteLLM including exception classes, gRPC statuses), subscription limits, Zhipu/Z.ai business codes and every pattern in Pi 1.11's retryable and non-retryable lists. Vocabulary tables SHALL include source notes per group.
 
 #### Scenario: Anthropic error types
 - **WHEN** the error text contains one of `rate_limit_error`, `overloaded_error`, `authentication_error`, `permission_error`, `not_found_error`, `invalid_request_error`, `request_too_large`, `api_error`
@@ -193,6 +193,10 @@ The classifier SHALL recognise errors from all Pi APIs (Anthropic, OpenAI Comple
 - **AND** `{"type":"error","error":{"type":"api_error","message":"Connection closed."}}` is `transport`, not `server_error`, and `connect ETIMEDOUT 10.0.0.1:443` stays `timeout`
 - **AND** the usual precedence still applies when the text carries more: deterministic wording, a specific status of the status map, or rate-limit, overload or timeout wording decides first, so `401 Connection closed.` is `auth` (`HTTP 401`) and not retryable, and `rate limit: Connection closed.` is `rate_limit`; a generic 5xx does not, so `503 Connection closed.` is `transport` with status 503 recognised
 
+#### Scenario: Output that never matched a strict schema, added in Pi 1.11
+- **WHEN** the error text contains `schema_enforcement_failed` and no higher-precedence evidence applies, as in `Claude's output did not match a strict schema (schema_enforcement_failed); the request can be sent again` (Anthropic), `Provider stopped with: schema_enforcement_failed` (Bedrock), `Provider finish_reason: schema_enforcement_failed` (OpenAI Completions) or `Provider finish_reason: error (native_finish_reason: schema_enforcement_failed)` (OpenRouter)
+- **THEN** the category is `server_error`, the failure is retryable, and the notice and the session record name `schema_enforcement_failed`, not `no known pattern` or other `server_error` wording in the same text
+
 #### Scenario: Subscription limits
 - **WHEN** the error text contains one of `usage limit`, `subscription_sharing_usage_limit_exceeded`, `subscription_sharing_workplace_individual_usage_limit_exceeded`, `GoUsageLimitError`, `FreeUsageLimitError`, `Monthly usage limit reached`, `available balance`, `"code":"1308"`, `"code":1308`, `使用上限`, the Zhipu/Z.ai codes and wording of "Zhipu/Z.ai account and plan limits", Google AI Ultra allowance wording (`reached (?:your monthly|today's) .*?(?:allowance|limit)` or `Monthly Google AI Ultra allowance reached`), other than Pi's Codex usage-limit message that carries no usable reset time (no reset at all, or ` Try again in ~0 min.`); see "Codex usage limit without a reset time"
 - **THEN** the category is `quota`
@@ -232,7 +236,7 @@ The classifier SHALL recognise errors from all Pi APIs (Anthropic, OpenAI Comple
 - **AND** `400 Prompt 超长`, the official table's wording for code 1261, is `invalid_request` and not retryable, while `400 Prompt exceeds max length` and `400 Prompt too long` are context overflow through Pi's patterns
 
 #### Scenario: Pi's lists are covered with documented differences
-- **WHEN** an error text matches an entry of Pi 1.10's built-in retryable or non-retryable lists, and no user pattern is configured
+- **WHEN** an error text matches an entry of Pi 1.11's built-in retryable or non-retryable lists, and no user pattern is configured
 - **THEN** the decision follows pi-retry's category, status and hint rules, not Pi's wording-only decision (Pi's overflow check, then `isRetryableAssistantError`). Pi's lists are covered, but the two decisions deliberately differ, as in these examples:
   - `quota exceeded`: Pi stops; here `rate_limit`, retried, because Google's per-minute `Quota exceeded for quota metric` resets.
   - A Gemini 429 that says `billing` and `Quota exceeded` and carries `"retryDelay": "33s"`: Pi stops; here `quota` with an accepted hint, retried.
@@ -313,3 +317,19 @@ A Codex error relayed inside the response stream reaches the classifier only as 
 #### Scenario: Rate limit in the stream
 - **WHEN** the error text is `Codex error: rate_limit_exceeded`, which Pi renders from a stream `error` event whose error code is `rate_limit_exceeded` and that carries no message
 - **THEN** the category is `rate_limit` and the failure is retryable with backoff
+
+### Requirement: Sign-ins that the user has to renew
+A failure whose error text asks the user to sign in again, or carries the complete OAuth error code `invalid_grant`, SHALL be `auth`, because no retry can succeed before the user has signed in. A sign-in refresh that fails for another reason SHALL keep the category its own evidence gives.
+
+#### Scenario: Radius sign-in from another gateway
+- **WHEN** the error text is `OAuth auth derivation failed for radius: This Radius sign-in is from https://a.example, not https://b.example. Sign in to Radius again.`, or the same sentence after `OAuth refresh failed for radius: `
+- **THEN** no retry is sent and the notice is `pi-retry: not retrying: auth: Sign in to Radius again`
+
+#### Scenario: Expired or revoked sign-in
+- **WHEN** the error text is `OAuth refresh failed for google-ai-ultra: Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again.`, `OAuth refresh failed for radius: Radius OAuth token request failed: invalid_grant: refresh token expired`, or the bare `invalid_grant` that Google Vertex reports for expired gcloud credentials
+- **THEN** the category is `auth` and no retry is sent
+- **AND** a longer code such as `invalid_grant_service_unavailable` does not match and falls through to the other rules
+
+#### Scenario: Refresh that failed for another reason
+- **WHEN** the error text is `OAuth refresh failed for radius: fetch failed` or `OAuth refresh failed for radius: Radius OAuth token request failed: Service Unavailable`
+- **THEN** the categories are `transport` and `server_error`, and both failures are retryable

@@ -8,7 +8,7 @@ export type Rule<C extends Category = Category> = readonly [C, RegExp];
 
 const anyOf = (parts: readonly string[]): RegExp => new RegExp(parts.join("|"), "i");
 
-// Pi 1.10's utils/retry.js and api/google-interactions-errors.js: the adapter can append a monthly
+// Pi 1.11's utils/retry.js and api/google-interactions-errors.js: the adapter can append a monthly
 // allowance to a generic throttle. The less specific wording alone doesn't identify an Ultra account.
 export const ALLOWANCE =
 	/reached (?:your monthly|today's) .*?(?:allowance|limit)|Monthly Google AI Ultra allowance reached/i;
@@ -23,7 +23,8 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 	// OpenAI `context_length_exceeded`, Anthropic isolated `request_too_large` (also in diagnostic codes).
 	["context_overflow", /context.?(?:window|length).?exceeded|(?<![a-z0-9_])request_too_large(?![a-z0-9_])/i],
 	// Auth: Anthropic, OpenAI, gRPC, Bedrock, LiteLLM, Zhipu/Z.ai 429 credential restrictions (1311, 1315),
-	// Google Interactions unsupported model (400/429) and ineligible Ultra account (402/403).
+	// Google Interactions unsupported model (400/429) and ineligible Ultra account (402/403), sign-ins that only the user
+	// can renew (Radius from another gateway, expired Google AI Ultra or Meta sign-in, OAuth `invalid_grant`).
 	[
 		"auth",
 		anyOf([
@@ -34,6 +35,7 @@ export const DETERMINISTIC_RULES: readonly Rule<DeterministicCategory>[] = [
 			String.raw`"code"\s*:\s*"?(?:1311|1315)(?![0-9])`,
 			"订阅套餐暂未开放|仅限企业编程套餐|subscription plan does not yet include access|API Key is limited to enterprise coding package",
 			"is not available on the Google AI Ultra plan|does not have an eligible Google AI Ultra plan",
+			String.raw`sign in (?:to \S+ )?again|(?<![a-z0-9_])invalid_grant(?![a-z0-9_])`,
 		]),
 	],
 	// Not found: Anthropic, OpenAI, gRPC, LiteLLM, Bedrock (look-behind keeps `ENOTFOUND` out).
@@ -105,6 +107,9 @@ export const OTHER_TRANSIENT_RULES: readonly Rule<Exclude<TransientCategory, "ra
 			String.raw`connection to the provider was reset|upstream.?sse.?stream.?failed|request to \S+ failed, reason:`,
 		]),
 	],
+	// Claude's strict-schema failure (Pi's list), ahead of the server-error wording that a gateway can wrap around it, such
+	// as OpenRouter's `Provider finish_reason: error (native_finish_reason: …)`, so that the reason names it.
+	["server_error", /schema_enforcement_failed/i],
 	// Server errors: Pi's list, Anthropic `api_error`, gRPC `UNAVAILABLE`, Bedrock, OpenAI retry guidance,
 	// OpenRouter/Mistral/Gemini finish errors, gateway upstream failures.
 	[
