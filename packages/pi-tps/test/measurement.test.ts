@@ -65,6 +65,45 @@ describe("request measurement", () => {
 		expect(persistedRuns(session)).toEqual(runs);
 	});
 
+	// request-measurement: Backlog window without a known pace.
+	it("does not count a backlog released over the first second of the answer", async () => {
+		const session = await start();
+		session.provider.respond(
+			reply([pause(1000), tokens(400, { tokensPerSecond: 400 }), tokens(300, { tokensPerSecond: 60 })]),
+		);
+		await session.prompt("slow start");
+
+		const live = streaming(session).filter((snapshot) => snapshot.elapsedMs >= 2800 && snapshot.liveTps !== undefined);
+		expect(live.length).toBeGreaterThan(3);
+		for (const snapshot of live) expectNear(snapshot.liveTps, 60);
+		const [record] = requestRecords(session);
+		expect(record?.burst).toBe(false);
+		expectNear(record?.tps, 60);
+	});
+
+	// request-measurement: Backlog windows become final.
+	it("keeps counting the fast part of an answer that slows down later", async () => {
+		const session = await start();
+		session.provider.respond(reply([tokens(480, { tokensPerSecond: 120 }), tokens(160, { tokensPerSecond: 40 })]));
+		await session.prompt("slow down");
+
+		// 3.7 s at 120 and 4 s at 40 tok/s.
+		expectNear(requestRecords(session)[0]?.tps, 78);
+	});
+
+	// request-measurement: Backlog windows become final, Burst detection.
+	it("still recognises a flush in the first second of a fast answer as a burst", async () => {
+		const session = await start();
+		session.provider.respond(
+			reply([tokens(100, { tokensPerSecond: 250 }), tokens(400), tokens(150, { tokensPerSecond: 100 })]),
+		);
+		await session.prompt("flush after a fast start");
+
+		const [record] = requestRecords(session);
+		expect(record?.burst).toBe(true);
+		expect(record?.burstReason).toBe("cluster");
+	});
+
 	// request-measurement: Burst detection, Burst requests do not feed calibration or TPS aggregates.
 	it("keeps a buffered flush out of the TPS average", async () => {
 		const session = await start();

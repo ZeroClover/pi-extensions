@@ -69,7 +69,9 @@ export class BranchHistory {
 	foldRequest(record: RequestRecord): void {
 		this.last = record;
 		if (record.outcome !== "settled") return;
-		const rate = record.burst ? record.throughputTps : record.tps;
+		// A request without a generation rate, burst or not, contributes its throughput instead.
+		const metric = record.tps === undefined ? "burstTps" : "tps";
+		const rate = record.tps ?? record.throughputTps;
 		const hasRate = rate !== undefined && rate > 0;
 		const hasTtft = record.ttftMs !== undefined && record.ttftMs > 0;
 		if (!hasRate && !hasTtft) return;
@@ -79,7 +81,7 @@ export class BranchHistory {
 			stats = { view: {} };
 			this.models.set(key, stats);
 		}
-		if (hasRate) addSample(stats, record.burst ? "burstTps" : "tps", rate);
+		if (hasRate) addSample(stats, metric, rate);
 		if (hasTtft) addSample(stats, "ttftMs", record.ttftMs);
 	}
 
