@@ -80,6 +80,10 @@
   dir: packages/pi-tps
   intents:
     - purple-moles-brush
+"@zeroclover/pi-tps@0.4.0":
+  dir: packages/pi-tps
+  intents:
+    - sweet-wolves-jump
 "@zeroclover/pi-web-access@0.1.0":
   dir: packages/pi-web-access
   intents:
