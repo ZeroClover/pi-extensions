@@ -766,6 +766,87 @@ const ROWS: Row[] = [
 		decision: retried,
 		category: "server_error",
 	},
+	// Pi 1.11 addition to its retryable list: Claude's stop reason, as each adapter renders it.
+	...(
+		[
+			[
+				"Anthropic",
+				"Claude's output did not match a strict schema (schema_enforcement_failed); the request can be sent again",
+			],
+			["Bedrock", "Provider stopped with: schema_enforcement_failed"],
+			["OpenAI Completions", "Provider finish_reason: schema_enforcement_failed"],
+			["OpenRouter", "Provider finish_reason: error (native_finish_reason: schema_enforcement_failed)"],
+		] as const
+	).map(
+		([source, text]): Row => ({ source, text, decision: retried, category: "server_error: schema_enforcement_failed" }),
+	),
+	// Sign-ins that the user has to renew. Pi resolves them before it sends a request, so the text is the only evidence.
+	{
+		source: "Radius sign-in issued by another gateway",
+		text: "OAuth auth derivation failed for radius: This Radius sign-in is from https://a.example, not https://b.example. Sign in to Radius again.",
+		decision: stopped,
+		category: "auth: Sign in to Radius again",
+	},
+	{
+		source: "the same Radius sign-in, expired",
+		text: "OAuth refresh failed for radius: This Radius sign-in is from https://a.example, not https://b.example. Sign in to Radius again.",
+		decision: stopped,
+		category: "auth: Sign in to Radius again",
+	},
+	{
+		source: "Google AI Ultra sign-in, which ends after seven days",
+		text: "OAuth refresh failed for google-ai-ultra: Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again.",
+		decision: stopped,
+		category: "auth: sign in again",
+	},
+	{
+		source: "Meta session",
+		text: "OAuth refresh failed for meta: Meta session expired (status 401). Run `/login meta` to sign in again.",
+		decision: stopped,
+		category: "auth: sign in again",
+	},
+	{
+		source: "Google Interactions 401",
+		text: "401 Request had invalid authentication credentials. Run /login to sign in again.",
+		decision: stopped,
+		category: "auth: sign in again",
+	},
+	{
+		source: "Radius refresh token revoked or expired",
+		text: "OAuth refresh failed for radius: Radius OAuth token request failed: invalid_grant: refresh token expired",
+		decision: stopped,
+		category: "auth: invalid_grant",
+	},
+	{
+		source: "Google Vertex with expired gcloud credentials",
+		text: "invalid_grant",
+		decision: stopped,
+		category: "auth: invalid_grant",
+	},
+	{
+		source: "xAI",
+		text: "OAuth refresh failed for xai: xAI OAuth token refresh failed (HTTP 400): invalid_grant: refresh token expired",
+		decision: stopped,
+		category: "auth: invalid_grant",
+	},
+	{
+		source: "sign-in refresh that fails on the network",
+		text: "OAuth refresh failed for radius: fetch failed",
+		decision: retried,
+		category: "transport",
+	},
+	{
+		source: "sign-in refresh that the gateway cannot answer",
+		text: "OAuth refresh failed for radius: Radius OAuth token request failed: Service Unavailable",
+		decision: retried,
+		category: "server_error",
+	},
+	{
+		source: "gateway error whose longer code is not invalid_grant",
+		text: '503: {"error":"invalid_grant_service_unavailable"}',
+		decision: retried,
+		category: "server_error",
+	},
 	// No known wording: treated as transient.
 	{
 		source: "unrecognised gateway text",

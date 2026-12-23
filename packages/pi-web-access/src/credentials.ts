@@ -5,6 +5,7 @@ import { type Credentials, type ProviderEntry, ProviderSkip } from "./types.ts";
 import { errorMessage } from "./utils.ts";
 
 type KeyResult = { ok: true; key: string } | { ok: false; reason: string; retry?: true };
+type ResolvedAuth = Awaited<ReturnType<ModelRegistry["getApiKeyAndHeaders"]>>;
 interface PendingKey {
 	result: Promise<KeyResult>;
 	extendDeadline(): void;
@@ -88,11 +89,42 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	});
 }
 
-function findModel(registry: ModelRegistry, entry: ProviderEntry): Model<Api> | undefined {
-	const { provider } = entry;
-	if (provider === undefined) return undefined;
-	const exact = entry.model === undefined ? undefined : registry.find(provider, entry.model);
-	return exact ?? registry.getAll().find((model) => model.provider === provider);
+/** What Pi knows about an entry's provider; `model` is a chat model, through which Pi also resolves model-level headers. */
+interface PiProvider {
+	id: string;
+	model: Model<Api> | undefined;
+	baseUrl: string | undefined;
+}
+
+function findPiProvider(registry: ModelRegistry, entry: ProviderEntry): PiProvider | undefined {
+	const { provider: id } = entry;
+	const provider = id === undefined ? undefined : registry.getProvider(id);
+	if (id === undefined || provider === undefined) return undefined;
+	const exact = entry.model === undefined ? undefined : registry.find(id, entry.model);
+	const model = exact ?? registry.getAll().find((candidate) => candidate.provider === id);
+	// Pi lists decision and image models apart from chat models; each carries its effective base URL.
+	const source = model ?? registry.getModelsOfType("classifier", id)[0] ?? registry.getModelsOfType("image", id)[0];
+	return { id, model, baseUrl: source?.baseUrl ?? provider.baseUrl };
+}
+
+/** The credentials Pi holds for a provider; without a chat model Pi resolves them by provider id. */
+async function piAuth(registry: ModelRegistry, { id, model }: PiProvider): Promise<ResolvedAuth> {
+	if (model !== undefined) return registry.getApiKeyAndHeaders(model);
+	try {
+		return { ok: true, ...(await registry.getProviderAuth(id))?.auth };
+	} catch (error) {
+		return { ok: false, error: errorMessage(error instanceof Error && error.cause ? error.cause : error) };
+	}
+}
+
+/** Why an entry cannot be used whatever its key is: Pi does not know its provider, or nothing gives it an endpoint. */
+function unusable(entry: ProviderEntry, piProvider: PiProvider | undefined, defaultBaseUrl: string | undefined) {
+	const endpoint = entry.baseUrl ?? defaultBaseUrl ?? piProvider?.baseUrl;
+	if (piProvider === undefined && (entry.apiKey === undefined || !endpoint))
+		return `Pi provider "${entry.provider}" not found`;
+	// The credentials of a provider with a chat model can supply its endpoint, so only a call finds out.
+	const undecided = entry.apiKey === undefined && piProvider?.model !== undefined;
+	return endpoint || undecided ? undefined : "no base URL";
 }
 
 /** Credentials and their status for one session; key expressions are resolved once and cached. */
@@ -122,10 +154,10 @@ export class CredentialStore {
 		signal: AbortSignal,
 		defaultBaseUrl?: string,
 	): Promise<Credentials> {
-		const model = findModel(registry, entry);
-		const notFound = `Pi provider "${entry.provider}" not found`;
-		if (entry.provider !== undefined && model === undefined && entry.apiKey === undefined)
-			throw new ProviderSkip(notFound);
+		const piProvider = findPiProvider(registry, entry);
+		// Checked before the key, so that no key command runs for a call that has nowhere to go.
+		const problem = unusable(entry, piProvider, defaultBaseUrl);
+		if (problem) throw new ProviderSkip(problem);
 
 		let apiKey: string | undefined;
 		const headers: Record<string, string> = {};
@@ -147,17 +179,16 @@ export class CredentialStore {
 			if (!key.ok) throw new ProviderSkip(key.reason);
 			apiKey = key.key;
 		} else {
-			if (model === undefined) throw new ProviderSkip("no credentials");
-			const auth = await untilAborted(registry.getApiKeyAndHeaders(model), signal);
+			if (piProvider === undefined) throw new ProviderSkip("no credentials");
+			const auth = await untilAborted(piAuth(registry, piProvider), signal);
 			if (!auth.ok) throw new ProviderSkip(`no credentials: ${auth.error}`);
 			for (const [name, value] of Object.entries(auth.headers ?? {})) if (value !== null) headers[name] = value;
 			if (!auth.apiKey && Object.keys(headers).length === 0) throw new ProviderSkip("no credentials");
 			apiKey = auth.apiKey || undefined;
-			resolvedBase = auth.baseUrl;
+			resolvedBase = auth.baseUrl || undefined;
 		}
-		const baseUrl = entry.baseUrl ?? defaultBaseUrl ?? resolvedBase ?? model?.baseUrl;
-		if (!baseUrl)
-			throw new ProviderSkip(entry.provider !== undefined && model === undefined ? notFound : "no base URL");
+		const baseUrl = entry.baseUrl ?? defaultBaseUrl ?? resolvedBase ?? piProvider?.baseUrl;
+		if (!baseUrl) throw new ProviderSkip("no base URL");
 		const secrets: string[] = [];
 		if (apiKey && apiKey.length >= 8) secrets.push(apiKey);
 		for (const value of Object.values(headers)) {
@@ -167,13 +198,18 @@ export class CredentialStore {
 		return { apiKey, headers, baseUrl: baseUrl.replace(/\/+$/, ""), secrets };
 	}
 
-	status(entry: ProviderEntry, registry: ModelRegistry): string {
+	status(entry: ProviderEntry, registry: ModelRegistry, defaultBaseUrl?: string): string {
+		const piProvider = findPiProvider(registry, entry);
+		const problem = unusable(entry, piProvider, defaultBaseUrl);
+		if (problem) return `failed: ${problem}`;
 		if (entry.apiKey !== undefined) {
 			const result = entry.apiKey.startsWith("!") ? this.settled.get(entry.name) : resolveTemplate(entry.apiKey);
 			return result === undefined ? "not resolved yet" : result.ok ? "ready" : `failed: ${result.reason}`;
 		}
-		const model = findModel(registry, entry);
-		if (model === undefined) return `failed: Pi provider "${entry.provider}" not found`;
-		return registry.hasConfiguredAuth(model) ? "ready" : `failed: no credentials for Pi provider "${entry.provider}"`;
+		// A chat model goes first: getProviderAuthStatus() also counts a models.json key that Pi dropped with a rejected entry.
+		const configured = piProvider?.model
+			? registry.hasConfiguredAuth(piProvider.model)
+			: piProvider !== undefined && registry.getProviderAuthStatus(piProvider.id).configured;
+		return configured ? "ready" : `failed: no credentials for Pi provider "${entry.provider}"`;
 	}
 }
