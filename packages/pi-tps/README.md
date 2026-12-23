@@ -213,13 +213,13 @@ All durations use a monotonic clock (`performance.now`).
 
 ### Thinking by backend
 
-The table shows when each Pi 1.10 adapter signals a thinking phase and which reasoning token counts it reports.
+The table shows when each Pi 1.11 adapter signals a thinking phase and which reasoning token counts it reports. One provider can use several adapters (Fireworks, OpenCode, and Cloudflare AI Gateway do).
 
 | Backend | Start of a thinking block | Hidden reasoning | `usage.reasoning` |
 |---|---|---|---|
-| Anthropic (and OpenRouter's `~anthropic/claude-*-latest` aliases) | real (`content_block_start` of a `thinking` or `redacted_thinking` block) | timed | only when the response carries `thinking_tokens`, else absent |
-| OpenAI Responses (and Azure, Codex) | real (reasoning item added), also when no summary is requested | timed | `0` when usage is reported without a reasoning count |
-| OpenAI Completions (Ollama, llama.cpp, vLLM, GitHub Copilot, most proxies) | first reasoning text or metadata chunk | timed from Copilot's `reasoning_opaque` or OpenRouter's `reasoning_details`, including a `reasoning.text` entry with only a signature | `0` when usage is reported without a reasoning count |
+| Anthropic Messages (Anthropic, MiniMax, Vercel AI Gateway, and Claude on GitHub Copilot and OpenRouter, except OpenRouter's `:batch` variants) | real (`content_block_start` of a `thinking` or `redacted_thinking` block) | timed | only when the response carries `thinking_tokens`, else absent |
+| OpenAI Responses (OpenAI, Azure, Codex, Meta, xAI, and GPT, Grok, and MAI on GitHub Copilot) | real (reasoning item added), also when no summary is requested | timed | `0` when usage is reported without a reasoning count |
+| OpenAI Completions (Ollama, llama.cpp, vLLM, most other providers and proxies, and the remaining GitHub Copilot models) | first reasoning text or metadata chunk | timed from Copilot's `reasoning_opaque` or OpenRouter's `reasoning_details`, including a `reasoning.text` entry with only a signature | `0` when usage is reported without a reasoning count |
 | Google (Gemini, Vertex) | first thought part with a `text` field | timed if the adapter receives an empty thought text field before the answer | `0` when usage is reported without a reasoning count |
 | Google Interactions (Google AI Ultra) | real (`step.start` of a `thought` step) | timed | `0` when usage is reported without a reasoning count |
 | Mistral | first non-empty thinking text | not visible | absent |
