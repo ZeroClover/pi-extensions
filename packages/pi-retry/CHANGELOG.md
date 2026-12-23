@@ -1,5 +1,11 @@
 # @zeroclover/pi-retry
 
+## 0.1.9
+
+### Patch Changes
+
+- Stops at once when a provider needs you to sign in again, for example after a Google AI Ultra or gcloud sign-in expires or when a Radius sign-in belongs to another gateway, instead of retrying for about five minutes. Names Claude's schema_enforcement_failed in retry notices.
+
 ## 0.1.8
 
 ### Patch Changes

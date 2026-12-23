@@ -36,6 +36,10 @@
   dir: packages/pi-retry
   intents:
     - sour-swans-buy
+"@zeroclover/pi-retry@0.1.9":
+  dir: packages/pi-retry
+  intents:
+    - khaki-foxes-dream
 "@zeroclover/pi-rtk@0.1.0":
   dir: packages/pi-rtk
   intents:
@@ -92,3 +96,7 @@
   dir: packages/pi-web-access
   intents:
     - strong-wolves-pay
+"@zeroclover/pi-web-access@0.1.4":
+  dir: packages/pi-web-access
+  intents:
+    - smart-lemons-dance
