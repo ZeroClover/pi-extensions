@@ -102,7 +102,7 @@ The `tools` object in `pi-rtk.json` adds adapters, replaces built-in ones, or di
 | `ttyField` | no | Boolean input field; `true` (PTY session) is never rewritten. |
 | `cwdField` | no | Configured adapters resolve relative paths against the session directory. A missing or blank value uses that directory; absolute paths keep their target. |
 
-Pi 1.11.0 reports the origin of each registered tool. The `shellPath` check applies to every `bash` that Pi reports as `builtin`, including SDK `baseToolsOverride` entries. A replacement reported as non-builtin chooses its own shell, so only its adapter applies.
+Pi 1.12.0 reports the origin of each registered tool. The `shellPath` check applies to every `bash` that Pi reports as `builtin`, including SDK `baseToolsOverride` entries. A replacement reported as non-builtin chooses its own shell, so only its adapter applies.
 
 An executable name cannot reveal what a wrapper or `shellCommandPrefix` runs. Disable the adapter (for example, `"bash": false`) if a tool hides an unsupported shell or PTY, runs remotely, or uses directory rules the adapter cannot match. Do not add adapters for tools that send keystrokes to an existing process (`write_stdin`, `terminal_send`).
 
