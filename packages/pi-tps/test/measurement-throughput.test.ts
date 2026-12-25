@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type Pi, pause, plainStatus, reply, startPi, tokens, waitFor } from "../../../tools/e2e/src/index.ts";
-import { expectNear, requestRecords, streaming } from "./fixtures.ts";
+import { expectNear, lastIdle, requestRecords, streaming } from "./fixtures.ts";
 
 let pi: Pi | undefined;
 
@@ -9,8 +9,8 @@ afterEach(async () => {
 	pi = undefined;
 });
 
-/** Ten flushes of 30 tokens with `ms` after each. */
-const flushes = (ms: number) => Array.from({ length: 10 }, () => [tokens(30), pause(ms)]).flat();
+/** Three flushes of 100 tokens with `ms` after each. */
+const flushes = (ms: number) => Array.from({ length: 3 }, () => [tokens(100), pause(ms)]).flat();
 
 function footer(session: Pi): string {
 	return plainStatus(session.ui, "pi-tps").at(-1) ?? "";
@@ -22,7 +22,7 @@ describe("throughput of requests without a rate", () => {
 		pi = await startPi({ extensions: ["pi-tps"] });
 		pi.provider.respond(
 			reply(flushes(600)),
-			reply([pause(1000), ...flushes(10)]),
+			reply([pause(1000), ...flushes(40)]),
 			reply(tokens(150, { tokensPerSecond: 100 })),
 		);
 
@@ -65,7 +65,8 @@ describe("throughput of requests without a rate", () => {
 		expect(short?.throughputTps).toBeUndefined();
 		expect(aborted?.outcome).toBe("aborted");
 		expect(aborted?.outputTokens).toBeGreaterThanOrEqual(60);
-		expect(aborted?.tps).toBeUndefined();
+		expect(aborted?.endToEndTps).toBeGreaterThan(0);
+		expect(lastIdle(session)?.stats).toMatchObject({ settled: 1, rated: 0 });
 		expect(aborted?.throughputTps).toBeUndefined();
 	});
 });

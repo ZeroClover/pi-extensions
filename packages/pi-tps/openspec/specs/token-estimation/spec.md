@@ -36,7 +36,7 @@ The estimator SHALL produce a token count for text containing CJK characters tha
 - **THEN** the raw estimate is within 30 % of both reference counts
 
 ### Requirement: Calibration ratio per provider and model
-While calibration is enabled, after each settled, non-burst request with a finite positive `usage.output` and a raw estimate above 50 tokens, the system SHALL update the output calibration ratio of the model that produced the response, stored under `<provider>/<response model>` and, when the requested model differs, also under `<provider>/<requested model>`. The sample SHALL be clamped to [0.25, 4] and folded into an exponential moving average with weight 0.3; the first sample SHALL set the ratio directly. A reasoning breakdown exists only when `usage.reasoning` is positive; with one, the sample compares the visible output with the output estimate, without one it compares `usage.output` with the estimate of everything streamed.
+With calibration enabled, settled non-bursts with positive finite output and raw estimate >50 SHALL train output ratios for serving and distinct response model under the provider. With positive reasoning, use visible usage / raw visible estimate. Without it, skip requests with any hidden block, else use output / raw total streamed. Clamp to [0.25,4]; use the first sample directly then EMA weight 0.3.
 
 #### Scenario: Reasoning breakdown
 - **WHEN** usage reports output 900 and reasoning 600 and the raw estimate of the streamed text output is 250
@@ -66,6 +66,10 @@ While calibration is enabled, after each settled, non-burst request with a finit
 - **WHEN** a request's raw estimate is 40 tokens
 - **THEN** the ratio is not updated
 
+#### Scenario: Repeated hidden reasoning without a breakdown
+- **WHEN** a model twice reports 1200 output tokens with no positive reasoning breakdown after a hidden block and 300 visible raw tokens in 30 equal batches over 3 s, then repeats after reopening
+- **THEN** no output ratio update is made, even a preexisting ratio of 4 cannot inflate visible speed, each sustained rate is 290 / 3 and all 1200 tokens per request remain in billing totals
+
 ### Requirement: Thinking calibration ratio per provider and model
 While calibration is enabled, after each settled, non-burst request whose thinking was streamed, with a positive `usage.reasoning` and a raw thinking estimate above 50 tokens, the system SHALL update the model's thinking ratio under the same keys as the output ratio: the sample `usage.reasoning / raw thinking estimate` clamped to [0.25, 100] and folded into the same moving average. Hidden thinking and requests without a positive `usage.reasoning` SHALL NOT update it.
 
@@ -90,7 +94,7 @@ While calibration is enabled, after each settled, non-burst request whose thinki
 - **THEN** the thinking ratio becomes 8 and the output ratio is unchanged by that sample
 
 ### Requirement: Calibrated live counts
-Live token counts and live TPS SHALL multiply the raw output estimate by the output ratio and the raw thinking estimate by the thinking ratio of the active model; when a ratio is missing, or calibration is disabled, the factor SHALL be 1. The readout SHALL NOT mark live figures as uncalibrated.
+Live counts and live TPS SHALL multiply raw visible and thinking estimates by the corresponding model ratios, defaulting to 1 when missing or disabled. For visible-only live speed following observed thinking without qualifying reasoning evidence, use factor 1 (including for prior visible intervals in the window) because any breakdown is unknown until settlement. This exception SHALL NOT change token totals. No marker SHALL distinguish estimates.
 
 #### Scenario: Uncalibrated model
 - **WHEN** the active model has no calibration entry
@@ -103,6 +107,10 @@ Live token counts and live TPS SHALL multiply the raw output estimate by the out
 #### Scenario: Output calibrated, thinking not
 - **WHEN** the active model has an output ratio but no thinking ratio and a thinking phase is streaming
 - **THEN** the thinking count and the thinking share of the live TPS use a factor of 1 and the output count uses the output ratio
+
+#### Scenario: Untimed summary
+- **WHEN** a single summary chunk at its start boundary precedes text, with a stored output ratio of 4
+- **THEN** provisional visible speed uses raw increments, not the ratio; positive reasoning breakdown at settlement permits visible usage instead
 
 ### Requirement: Calibration persists across sessions
 While calibration is enabled, calibration ratios SHALL be stored in the directory `<agent-dir>/pi-tps-calibration/` as numbered versions of file format version 2 and loaded at session start. A missing directory, or a newest version in another file format, SHALL be treated as empty; a corrupt newest version SHALL produce one warning and the newest valid version SHALL be used; a failing write SHALL produce one warning per session and SHALL not interrupt measurement.

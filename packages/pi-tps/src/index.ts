@@ -43,12 +43,11 @@ export default function (pi: ExtensionAPI): void {
 
 	function snapshotOf(rt: Runtime): StatusSnapshot {
 		const live = rt.meter.snapshot(rt.run.requestCount + 1);
-		if (live) return { ...live, average: rt.history.averagesOf(live.provider, live.model) };
+		if (live) return { ...live, ...rt.history.summaryOf(live.provider, live.model) };
 		const working = rt.run.snapshot();
-		if (working) return { ...working, average: rt.history.currentAverages(rt.activeModel) };
+		if (working) return { ...working, ...rt.history.currentSummary(rt.activeModel) };
 		const session = rt.history.sessionSnapshot();
-		const average = rt.history.currentAverages(rt.activeModel);
-		return session ? { phase: "idle", average, session } : { phase: "idle", average };
+		return { phase: "idle", ...rt.history.currentSummary(rt.activeModel), ...(session ? { session } : {}) };
 	}
 
 	function publish(rt: Runtime, ui: ExtensionUIContext | undefined): void {

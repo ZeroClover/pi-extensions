@@ -14,7 +14,7 @@ The readout SHALL be written through `ctx.ui.setStatus` under a single key so th
 - **THEN** both texts appear on the footer line and neither is overwritten
 
 ### Requirement: Readout phases
-The readout SHALL have four phases: idle (no run active), waiting (request sent, no thinking phase and no token yet), streaming (a thinking phase is open or deltas are arriving) and working (run active between requests). Waiting and streaming SHALL show the request number when the run has more than one request; working SHALL show no live rate. While streaming, the TPS SHALL be the live generation rate, shown during thinking phases that stream deltas.
+The footer SHALL show idle outside a run, working between requests without live speed, waiting before thinking or content, and streaming during thinking or delivery. Waiting and streaming show the request number from the second request on. Streaming SHALL show measurable live sustained TPS including streamed thinking. Normal averages and relative speed colours SHALL use sustained samples. Use `↯` only in the absence of a normal average. No extra fields or commands appear.
 
 #### Scenario: Waiting
 - **WHEN** a request has been sent, no delta has arrived and the model averages 52.3 tok/s and 1.1 s
@@ -31,6 +31,18 @@ The readout SHALL have four phases: idle (no run active), waiting (request sent,
 #### Scenario: Working between requests
 - **WHEN** the first request of a run ended with tool calls and the tools are executing
 - **THEN** the readout shows `⠹ x̄52.4 TPS | TTFT x̄1.0s | run 12.3s | 1➤ | ↓1.6K` and no live rate
+
+#### Scenario: A tool call finishes between ticker refreshes
+- **WHEN** a measurable short streamed tool call ends before the next ticker refresh
+- **THEN** the working readout includes its sustained sample in the average without requiring a live frame or showing a live rate during tool execution
+
+#### Scenario: A pause affects speed but adds no fields
+- **WHEN** sustained speed is 800 tok/s, active speed is 1,600 and end-to-end throughput is 400 for a model's first rated answer
+- **THEN** its idle speed reads `x̄800.0 TPS` and neither the diagnostic rates nor coverage or percentiles are displayed
+
+#### Scenario: Fallback without a burst
+- **WHEN** the only eligible fallback is a non-burst at 57 tok/s and there is no normal average
+- **THEN** idle shows `x̄↯57.0 TPS`, never a normal 57 TPS. The first normal sample replaces the fallback on the footer and only normal speed informs relative colours
 
 ### Requirement: Number formatting
 Token counts below 1000 SHALL be integers; larger counts SHALL use `K`, `M` or `B` with one decimal, dropping a trailing `.0`. Durations below one minute SHALL show one decimal and a `s` suffix; longer durations SHALL show the two largest units without decimals (`1m 30s`, `2h 15m`). TPS SHALL show one decimal. Cost SHALL show two decimals from $1, three from $0.01 and four below.

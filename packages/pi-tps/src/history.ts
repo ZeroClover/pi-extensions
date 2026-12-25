@@ -2,6 +2,8 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
 	type Averages,
 	type ModelRef,
+	type ModelSummary,
+	type Percentiles,
 	parseRunRecord,
 	type RequestRecord,
 	type RunRecord,
@@ -23,7 +25,10 @@ interface ModelStats {
 	tps?: Smoothed;
 	burstTps?: Smoothed;
 	ttftMs?: Smoothed;
-	view: Averages;
+	settled: number;
+	speeds: number[];
+	delays: number[];
+	view: ModelSummary;
 }
 
 const visibleOutput = (record: RequestRecord): number =>
@@ -44,9 +49,25 @@ function addSample(stats: ModelStats, metric: keyof Averages, value: number | un
 	if (value === undefined || value <= 0) return;
 	const next = smooth(stats[metric], value);
 	stats[metric] = next;
-	stats.view[metric] = next.value;
+	stats.view.average[metric] = next.value;
 }
 
+/** Sorted raw samples are branch-local; never scan the session or sort on a live tick. */
+function distribution(values: number[], sample: number | undefined): Percentiles | undefined {
+	if (sample !== undefined && sample > 0) {
+		let lo = 0,
+			hi = values.length;
+		while (lo < hi) {
+			const mid = Math.floor((lo + hi) / 2);
+			if ((values[mid] ?? 0) < sample) lo = mid + 1;
+			else hi = mid;
+		}
+		values.splice(lo, 0, sample);
+	}
+	if (!values.length) return undefined;
+	const rank = (p: number) => values[Math.ceil(p * values.length) - 1] ?? 0;
+	return Object.freeze({ p10: rank(0.1), p50: rank(0.5), p95: rank(0.95) });
+}
 /** Branch telemetry state: per-model smoothed averages and incremental session totals. */
 export class BranchHistory {
 	private readonly models = new Map<string, ModelStats>();
@@ -69,20 +90,37 @@ export class BranchHistory {
 	foldRequest(record: RequestRecord): void {
 		this.last = record;
 		if (record.outcome !== "settled") return;
-		// A request without a generation rate, burst or not, contributes its throughput instead.
-		const metric = record.tps === undefined ? "burstTps" : "tps";
-		const rate = record.tps ?? record.throughputTps;
-		const hasRate = rate !== undefined && rate > 0;
-		const hasTtft = record.ttftMs !== undefined && record.ttftMs > 0;
-		if (!hasRate && !hasTtft) return;
 		const key = `${record.provider}/${record.model}`;
-		let stats = this.models.get(key);
-		if (!stats) {
-			stats = { view: {} };
-			this.models.set(key, stats);
+		let model = this.models.get(key);
+		if (!model) {
+			model = { settled: 0, speeds: [], delays: [], view: { average: {} } };
+			this.models.set(key, model);
 		}
-		if (hasRate) addSample(stats, metric, rate);
-		if (hasTtft) addSample(stats, "ttftMs", record.ttftMs);
+		const marked = record.rateBasis === "sustained";
+		if (marked) model.settled++;
+		const rate = marked && !record.burst ? record.tps : undefined;
+		const speeds = distribution(model.speeds, rate);
+		const delays = distribution(model.delays, record.ttftMs);
+		const { settled } = model,
+			rated = model.speeds.length;
+		model.view = {
+			average: { ...model.view.average },
+			stats: {
+				settled,
+				rated,
+				...(settled ? { coverage: rated / settled } : {}),
+				...(speeds ? { tps: speeds } : {}),
+				...(delays ? { ttftMs: delays } : {}),
+			},
+		};
+		addSample(model, "ttftMs", record.ttftMs);
+		if (marked) {
+			if (rate !== undefined) addSample(model, "tps", rate);
+			else addSample(model, "burstTps", record.throughputTps);
+		}
+		// These nested values are shared across ticks and event-bus subscribers.
+		Object.freeze(model.view.average);
+		Object.freeze(model.view.stats);
 	}
 
 	foldRun(run: RunRecord): void {
@@ -114,20 +152,20 @@ export class BranchHistory {
 		}
 	}
 
-	averagesOf(provider: string, model: string): Averages {
+	summaryOf(provider: string, model: string): ModelSummary {
 		const view = this.models.get(`${provider}/${model}`)?.view;
-		return view ? { ...view } : {};
+		return view ?? { average: {} };
 	}
 
-	currentAverages(selected: ModelRef | undefined): Averages {
+	currentSummary(selected: ModelRef | undefined): ModelSummary {
 		const last = this.last;
-		if (!last) return selected ? this.averagesOf(selected.provider, selected.model) : {};
+		if (!last) return selected ? this.summaryOf(selected.provider, selected.model) : { average: {} };
 		const underProvider = last.requested?.provider ?? last.provider;
 		const underModel = last.requested?.model ?? last.model;
 		if (selected && (underProvider !== selected.provider || underModel !== selected.model)) {
-			return this.averagesOf(selected.provider, selected.model);
+			return this.summaryOf(selected.provider, selected.model);
 		}
-		return this.averagesOf(last.provider, last.model);
+		return this.summaryOf(last.provider, last.model);
 	}
 
 	sessionSnapshot(): SessionTotals | undefined {

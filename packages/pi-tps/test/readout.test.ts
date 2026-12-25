@@ -13,6 +13,28 @@ afterEach(async () => {
 });
 
 describe("footer readout", () => {
+	// tps-readout: Relative colours never use fallback throughput as a reference.
+	it("uses absolute colours until the first sustained reference, then relative colours", async () => {
+		pi = await startPi({
+			extensions: ["pi-tps"],
+			agentFiles: {
+				"pi-tps.json": {
+					tps: { mode: "relative", absolute: [{ min: 0, color: "#aabbcc" }], relative: [{ min: 0, color: "#112233" }] },
+				},
+			},
+		});
+		pi.provider.respond(
+			reply([pause(100), tokens(80)]),
+			reply(tokens(100, { tokensPerSecond: 200 })),
+			reply(tokens(100, { tokensPerSecond: 200 })),
+		);
+		await pi.prompt("buffered");
+		await pi.prompt("first stream");
+		expect(pi.ui.status(KEY).some((line) => line?.includes("38;2;170;187;204"))).toBe(true);
+		expect(pi.ui.status(KEY).some((line) => line?.includes("38;2;17;34;51"))).toBe(false);
+		await pi.prompt("next stream");
+		expect(pi.ui.status(KEY).some((line) => line?.includes("38;2;17;34;51"))).toBe(true);
+	});
 	// tps-readout: Readout phases, Idle readout shows session totals, /tps command toggles visibility.
 	// request-measurement: Aborted requests.
 	it("moves the footer through its phases, marks an aborted run, and hides and restores on /tps", async () => {

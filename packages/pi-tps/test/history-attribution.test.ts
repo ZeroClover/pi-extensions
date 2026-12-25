@@ -59,8 +59,10 @@ describe("telemetry attribution", () => {
 		expect(calibrated).toContain("scripted/served");
 		expect(calibrated).not.toContain("scripted/a");
 		expect(lastIdle(pi)?.average.tps).toBeGreaterThan(0);
+		expect(lastIdle(pi)?.stats).toMatchObject({ settled: 1, rated: 1 });
 
 		await pi.session.setModel(pi.provider.models[1]);
 		expect(lastIdle(pi)?.average).toEqual({});
+		expect(lastIdle(pi)?.stats).toBeUndefined();
 	});
 });

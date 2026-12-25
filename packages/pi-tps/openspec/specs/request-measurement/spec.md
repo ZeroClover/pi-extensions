@@ -116,19 +116,24 @@ Thinking SHALL be measured as phases delimited by the provider's events: a phase
 - **THEN** thinking time, thinking tokens and thinking TPS are absent (not zero) and the thinking is `none`
 
 ### Requirement: Live output TPS over a sliding window
-While streaming, live TPS SHALL be the generation rate over the most recent 5 s: each delta's calibrated tokens are attributed to the interval since the previous delta of the same phase, intervals are clipped to the window and the tokens prorated by the clipped share, and the rate is the summed tokens over the summed counted intervals. An interval SHALL NOT count (neither tokens nor time) when it is the first of a phase, spans a phase change, or is an output stall; a thinking interval counts whatever its length. A delta that starts a phase or ends an output stall SHALL open a backlog window at its arrival, 300 ms long unless a draining backlog extends it: no time inside it counts, and an interval reaching into it is clipped to the part after it and its tokens prorated like at the window edge. Later deltas SHALL NOT move the start of the window; when they extend it, live TPS SHALL be recomputed with the extended window. The time since the last delta SHALL count, outside any backlog window, while it is under 500 ms. Live TPS SHALL be unavailable until 1.5 s of counted time exist. While a thinking phase that has streamed a delta is open, live TPS SHALL instead be the request's calibrated thinking tokens over its thinking time so far, unavailable until that time reaches 1.5 s.
+Live TPS SHALL use timed estimates over elapsed time since the selected origin within the trailing 5 s, silence included. Clip crossing intervals proportionally; do not trim startup or recovery. Apply evidence and burst guards to cumulative positive arrival estimates over the observed span to date, before window clipping. Do not use ticker age or negative estimator corrections to pass the guard. During qualifying leading thinking use cumulative calibrated thinking tokens over thinking time. Hide live TPS in open hidden phases. In later streamed phases keep the selected basis; visible-only speed counts silence, not thought tokens.
+
+#### Scenario: Extreme rate followed by silence and recovery
+- **WHEN** five batches of 300 estimated visible tokens arrive 25 ms apart, then no token arrives for another 100 ms
+- **THEN** neither the last arrival nor the silence produces a live rate: 1,200 timed tokens over 100 ms still exceed 10,000 TPS
+- **AND** if 60 more tokens arrive 200 ms after the fifth batch, 1,260 timed tokens over 300 ms support 4,200 live TPS
 
 #### Scenario: Early in the stream
-- **WHEN** the first output delta arrived 0.8 s ago
-- **THEN** live TPS is unavailable and the readout shows a placeholder
+- **WHEN** only one batch has arrived, 0.8 s ago
+- **THEN** no live rate is available
 
 #### Scenario: First chunk is large
 - **WHEN** the first output delta carries 40 tokens, then 10 tokens arrive every 250 ms
-- **THEN** live TPS is unavailable before 1.8 s after the first delta and 40 tokens per second whenever a delta has just arrived from then on, never higher at the start
+- **THEN** the initial 40 are excluded and the rate is 40 tok/s at each subsequent arrival once eligible
 
 #### Scenario: Backlog over several reads
 - **WHEN** the first output delta is followed within 100 ms by four deltas carrying 200 tokens, and from 200 ms on 10 tokens arrive every 100 ms
-- **THEN** none of the 200 tokens is counted, live TPS is unavailable before 1.8 s after the first delta and 100 tokens per second whenever a delta has just arrived from then on
+- **THEN** eligible live rates include all timed arrivals, not the opening batch; a concentrated start can raise the observed rate until it leaves the window
 
 #### Scenario: Window shorter than 5 s
 - **WHEN** 3 s have passed since the first output delta and the deltas after it carried 5 tokens every 100 ms
@@ -144,23 +149,23 @@ While streaming, live TPS SHALL be the generation rate over the most recent 5 s:
 
 #### Scenario: Stall inside the window
 - **WHEN** the last 5 s hold 3 s of output deltas at 60 tokens per second and a 2 s pause
-- **THEN** live TPS is 60 tokens per second
+- **THEN** at window end, 180 timed tokens over 5 s yield 36 tok/s
 
 #### Scenario: Flush after a stall
 - **WHEN** output at 50 tokens per second pauses for 2 s and resumes with 150 tokens within 100 ms, then continues at 50 tokens per second
-- **THEN** the 150 tokens are not counted and live TPS stays 50 tokens per second
+- **THEN** the pause and all resumed tokens stay in the window until they age out; the live rate does not reset to 50
 
 #### Scenario: Long pause
 - **WHEN** output at 60 tokens per second stops, and the pause has lasted 3.6 s
-- **THEN** the window holds 1.4 s of counted time and live TPS is unavailable; it was 60 until the pause reached 3.5 s and stays unavailable until deltas resume
+- **THEN** the 1.4 s still in the window contributes 84 tokens over 5 s, giving 16.8 tok/s, and a full 5 s without tokens gives 0
 
 #### Scenario: Resuming after a pause
 - **WHEN** continuous output resumes after a 3 s pause
-- **THEN** the window holds 2 s of pre-pause output when output resumes; the resumed output's first 300 ms count neither tokens nor time while pre-pause time keeps leaving the window, so the counted time falls to 1.7 s, then stays there as resumed time replaces pre-pause time, and live TPS stays available throughout; after a 4 s pause the counted time falls from 1 s to 0.7 s, stays there until the pre-pause output has left the window and then grows with the resumed output, so the figure returns after 1.8 s of resumed output
+- **THEN** rate uses the whole window including the pause and resumes counting immediately, with no recovery exclusion
 
 #### Scenario: Thinking phase
 - **WHEN** a thinking phase of a model with thinking ratio 8 opens at 0 s and streams summary chunks of 20 estimated tokens at 1, 2, 3 and 4 s
-- **THEN** live TPS is unavailable before 1.5 s and 160 tokens per second at 4 s
+- **THEN** live TPS is unavailable before the first timed chunk and 160 tokens per second at 4 s
 
 #### Scenario: Silence between summary chunks
 - **WHEN** a thinking phase of a model with thinking ratio 8 opens at 0 s, streams chunks of 20 estimated tokens at 1 s and 2 s and nothing more until 8 s
@@ -171,15 +176,15 @@ While streaming, live TPS SHALL be the generation rate over the most recent 5 s:
 - **THEN** live TPS is unavailable and the readout shows the phase's duration
 
 #### Scenario: Slow drain after a stall
-- **WHEN** 10 tokens arrive every 100 ms for 4 s, output stalls for 2 s, 35 tokens arrive every 100 ms from the resuming delta to 0.8 s after it, and then 10 tokens every 100 ms again
-- **THEN** live TPS stays 100 tokens per second whenever a delta has just arrived, during the drain and after it
+- **WHEN** 10 tokens arrive every 100 ms from 0 to 4 s, then 35 arrive every 100 ms from 6.0 to 6.8 s
+- **THEN** the trailing 5 s at 6.8 s include 220 + 315 timed tokens over the pause and recovery, giving 107 tok/s
 
 #### Scenario: Slow drain at the start
-- **WHEN** 40 tokens arrive every 100 ms from the first output delta to 1.0 s after it, and then 6 tokens every 100 ms
-- **THEN** live TPS is unavailable before 2.5 s after the first output delta and 60 tokens per second whenever a delta has just arrived from then on
+- **WHEN** 40 tokens arrive every 100 ms from 0 through 1 s, then 6 every 100 ms through 6 s
+- **THEN** live TPS at 1 s is 400 and at 6 s is 60; the active filter never delays the live reading
 
 ### Requirement: Stall detection
-A gap of 500 ms or more between two consecutive output deltas of the same request SHALL be recorded as a stall; consecutive stalled deltas count as one stall event. Stall time SHALL be excluded from the active output span. Gaps before the first delta, gaps inside a thinking phase, gaps around a phase change and gaps between messages SHALL NOT count as stalls.
+A gap of at least 500 ms between consecutive same-phase visible deltas SHALL count as a stall, consecutive stalled gaps forming one event. Stall time SHALL leave the active output span but stay in sustained time. TTFT, thinking, phase boundaries, time between requests and tool execution SHALL NOT count as stalls.
 
 #### Scenario: Server pause mid-stream
 - **WHEN** text deltas arrive continuously, then nothing for 1.2 s, then continue
@@ -193,32 +198,36 @@ A gap of 500 ms or more between two consecutive output deltas of the same reques
 - **WHEN** 4 s pass between two thinking deltas of one phase
 - **THEN** no stall is recorded and the 4 s are thinking time
 
+#### Scenario: Crossing the stall threshold
+- **WHEN** otherwise identical streams have one gap of 490 or 510 ms
+- **THEN** only the latter records a stall; sustained time increases by 20 ms and sustained TPS does not jump up
+
 ### Requirement: Settlement from provider usage
-At `message_end`, when `usage.output` is a finite positive number, the settled TPS SHALL be the request's generated tokens over its generation time. With an observed thinking phase, generated tokens SHALL be `usage.output` and the generation time the thinking time plus the active output span, both without the backlog windows opened by the end of an output stall: the output that arrived in those windows, the delta ending the stall and those read together with it included, and the part of the active output span inside them. That output SHALL be `usage.output` minus a positive `usage.reasoning`, times its share of the arriving output estimate; without a positive `usage.reasoning` it SHALL be its uncalibrated estimate, at most `usage.output` times that share. When the arriving output estimate is 0, neither tokens nor time SHALL be left out. Without an observed thinking phase, the output SHALL be counted by the live window's rules over the whole request (first delta of a phase, stalls and backlog windows excluded): generated tokens SHALL be `usage.output` minus the reported reasoning tokens, times the counted share of the arriving output estimate, and the generation time the counted output time; both SHALL be 0 when the arriving estimate is 0. The record SHALL carry both. Thinking tokens SHALL be `usage.reasoning` when positive, else the calibrated thinking estimate when thinking was streamed. Without `usage.output` the figures SHALL use the calibrated estimates and be marked estimated. With an observed thinking phase, a generated token count below 1 SHALL count as 0. A generation time under 1 s or a generated token count of 0 SHALL yield no settled TPS.
+At message end sustained `tps` SHALL equal `generatedTokens` divided by `generationMs` in seconds for eligible non-bursts. Use positive finite usage output, otherwise calibrated estimates and `estimated: true`. Cap positive reasoning at output, else estimate streamed thinking. Count from the selected origin through the last eligible delta including stalls and phase transitions, not trailing usage delay. Use the matching token basis below.
 
 #### Scenario: Provider reports reasoning tokens
-- **WHEN** usage reports output 1200 and reasoning 400, the thinking time is 5 s and the active output span is 10 s
+- **WHEN** a streamed thinking phase begins at TTFT and lasts 5 s, followed immediately by 10 s of continuous output, usage output 1200 and reasoning 400
 - **THEN** settled TPS is 80, generated tokens are 1200, thinking tokens are 400 and visible output is 800
 
 #### Scenario: Provider reports no reasoning breakdown
-- **WHEN** usage reports output 1200 and reasoning 0, thinking was streamed and estimated at 350 tokens after calibration, the thinking time is 5 s and the active output span is 10 s
-- **THEN** settled TPS is 80, thinking tokens are 350 marked estimated, and visible output is 850
+- **WHEN** usage reports output 1200 and reasoning 0, thinking streamed from TTFT is estimated at 350 tokens after calibration and 5 s of thinking lead directly to 10 s of continuous output
+- **THEN** settled TPS is 80, thinking tokens are estimated at 350 and visible output is 850
 
 #### Scenario: Hidden thinking with reasoning count
-- **WHEN** usage reports output 1200 and reasoning 900, a thinking phase without deltas lasted 20 s and the active output span is 3 s
-- **THEN** settled TPS is 1200 / 23 ≈ 52.2 and thinking tokens are 900
+- **WHEN** usage reports output 1200 and reasoning 900, a hidden phase lasts 20 s before 300 visible tokens arrive in 30 equal batches over 3 s
+- **THEN** TTFT includes the hidden phase, thinking tokens remain 900, sustained TPS is 290 / 3 and the hidden tokens and time are not counted again
 
 #### Scenario: Reasoning count without a thinking phase
 - **WHEN** usage reports output 1210 and reasoning 900, no thinking phase was observed, and 10 estimated output tokens arrive every 100 ms from the first output delta at 0 s to 3.0 s
-- **THEN** the counted output is 270 of the 310 arriving estimated tokens over 2.7 s, generated tokens are 310 × 270 / 310 = 270, settled TPS is 100, thinking tokens are 900 without a duration, the record's output tokens stay 1210, and the figure is not marked estimated
+- **THEN** 300 counted tokens over 3 s yield 100 tok/s, 900 reasoning tokens have no duration and total output stays 1210, not estimated
 
 #### Scenario: No thinking
 - **WHEN** usage reports output 610 and reasoning 0, no thinking phase was observed, and 10 estimated output tokens arrive every 100 ms from the first output delta at 0 s to 6.0 s
-- **THEN** the counted output is 570 of 610 arriving estimated tokens over 5.7 s, generated tokens are 570, settled TPS is 100 and there are no thinking tokens
+- **THEN** 600 counted tokens over 6 s yield 100 tok/s and there are no thinking tokens
 
 #### Scenario: Backlog without thinking
 - **WHEN** no thinking phase was observed, usage reports output 600, the first output delta carries 100 estimated tokens and 10 estimated tokens follow every 100 ms until 5.0 s
-- **THEN** the counted output is 470 of the 600 arriving estimated tokens over 4.7 s, generated tokens are 470 and settled TPS is 100, where all 600 tokens over the 5 s output span would give 120
+- **THEN** the 100 opening tokens are excluded and the remaining 500 over 5 s give 100 tok/s
 
 #### Scenario: No arriving estimate
 - **WHEN** usage reports output 100, no thinking phase was observed, and five whitespace-only output deltas whose estimates add nothing arrive 400 ms apart
@@ -229,42 +238,42 @@ At `message_end`, when `usage.output` is a finite positive number, the settled T
 - **THEN** reasoning is capped at the output and invalid counts are treated as 0
 
 #### Scenario: Very short response
-- **WHEN** the thinking time is 0.3 s and the active output span is 0.4 s
-- **THEN** the request has no settled TPS of its own and does not contribute to the model's TPS average; its tokens still count toward the session totals
+- **WHEN** streamed thinking starts at TTFT and lasts 0.3 s, directly followed by 0.4 s of output with 200 tokens in 20 batches
+- **THEN** the request has a settled TPS and contributes to the model average, including the 0.3 s when leading thinking qualifies
 
 #### Scenario: Thinking-heavy tool call
-- **WHEN** the thinking time is 3 s and the active output span is 0.4 s
-- **THEN** the request has a settled TPS over 3.4 s and contributes to the model's TPS average
+- **WHEN** streamed thinking lasts 3 s from TTFT and the next 0.4 s contain a streamed tool call
+- **THEN** the request has a settled TPS over 3.4 s and contributes to the model average
 
 #### Scenario: Backlog after thinking
-- **WHEN** usage reports output 1000, the thinking time is 6 s, and 60 % of the output arrives within 100 ms of the first text delta before the rest streams over 2 s
-- **THEN** settled TPS is 1000 over 8.1 s of thinking time and active output span, the backlog's tokens counting because their generation time lies in the thinking time
+- **WHEN** usage reports output 1000, streamed thinking lasts 6 s from TTFT and is immediately followed by 60% of output in 100 ms and the rest over 2 s
+- **THEN** settled TPS is 1000 / 8.1; all output is inside the timed span
 
 #### Scenario: Stall in the answer after thinking
-- **WHEN** usage reports output 1200 and reasoning 600, the thinking time is 10 s, 6 of 600 estimated output tokens arrive every 100 ms from the first text delta at 0 s to 2.9 s, nothing until a delta of 186 tokens at 6.0 s, and 6 tokens every 100 ms from then until 9.9 s
-- **THEN** the 204 tokens and 0.3 s of the backlog window after the stall are left out, generated tokens are 996, the generation time is 16.5 s and settled TPS is about 60.4, where all 1200 tokens over 16.8 s would give 71.4
+- **WHEN** 10 s of qualifying streamed thinking lead immediately to 6 tokens every 100 ms from visible time 0 through 2.9 s, 186 tokens at 6 s and 6 every 100 ms from 6.1 through 9.9 s, with output 1200 and reasoning 600
+- **THEN** sustained TPS is 1200 / 19.9, while active TPS excludes 204 recovery tokens and 3.4 s and is 996 / 16.5
 
 #### Scenario: Stall in the answer after unreported hidden thinking
-- **WHEN** the same output follows 10 s of hidden thinking, usage reports output 1200 without a reasoning count, and earlier requests of the same kind have calibrated the model's output ratio to 2
-- **THEN** the 204 estimated tokens are left out as they are and settled TPS is about 60.4 as well, where the calibrated estimate, which contains the hidden reasoning, would give about 48
+- **WHEN** the same 600-token visible stream follows 10 s of hidden thinking, usage reports output 1200 without a breakdown and the stored output ratio is 2
+- **THEN** sustained TPS is 594 / 9.9 = 60 and active TPS is 60 from the retained visible intervals; neither includes hidden usage or time
 
 #### Scenario: Estimate above the reported output
-- **WHEN** 2 s of hidden thinking are followed by ten groups of 30 estimated tokens 600 ms apart and usage reports output 240 without a reasoning count
-- **THEN** 216 tokens are left out (240 times 270 / 300) rather than all 240, and settled TPS is 12
+- **WHEN** 2 s of hidden thinking precede ten groups of 30 raw estimated tokens every 600 ms and reported output is 240 without a breakdown
+- **THEN** visible sustained speed is the raw estimate 270 / 5.4 = 50, billing stays at 240 and no active time remains
 
 #### Scenario: Slow drain after a stall without thinking
-- **WHEN** no thinking phase was observed, 10 tokens arrive every 100 ms for 4 s, output stalls for 2 s, 35 tokens arrive every 100 ms from the resuming delta to 0.8 s after it, and then 10 tokens every 100 ms for 2.1 s
-- **THEN** settled TPS is 100, where a window of 300 ms would give about 120
+- **WHEN** 10 tokens arrive every 100 ms from 0 to 4 s, then 35 every 100 ms from 6 to 6.8 s and 10 every 100 ms from 6.9 to 8.9 s
+- **THEN** sustained TPS is 925 / 8.9 while the recovery filter keeps the active rate at 100
 
 #### Scenario: Slow drain at the start without thinking
-- **WHEN** no thinking phase was observed, 40 tokens arrive every 100 ms from the first output delta to 1.0 s after it, and then 6 tokens every 100 ms until 6.0 s
-- **THEN** settled TPS is 60, where a window of 300 ms would give about 102
+- **WHEN** 40 tokens arrive every 100 ms from 0 through 1 s, then 6 every 100 ms through 6 s
+- **THEN** sustained TPS is 700 / 6 ≈ 116.7 and active TPS is 60, independent of earlier TTFT
 
 ### Requirement: Burst detection
-Output deltas (text and tool-call) less than 1 ms after the previous output delta SHALL form one arrival batch (one network read); thinking deltas are a summary or a chain of thought at the provider's cadence and SHALL NOT be burst evidence. A request SHALL be marked as burst delivery when any criterion holds: fewer than 5 output batches for a response of at least 50 output-stream tokens, where that count is, in order of precedence, `usage.output` minus a positive `usage.reasoning` (with or without a thinking phase), `usage.output` alone when no thinking phase was observed and no positive reasoning was reported, and the calibrated estimate of the output stream otherwise; a 100 ms window carrying at least 50 % of the arriving output tokens (the positive part of each delta's estimate; estimator corrections are not arrivals), where the window's tokens leave out the output deltas inside the backlog window that opens each output phase (its first output delta and those at most 300 ms after it) and the total does not, while the output stream (first to last output delta) lasts more than 1 s; or a settled generation TPS above 10 000.
+Without timed reasoning, settled responses ≥50 visible tokens SHALL be `few-batches` if no separated visible gap or if <5 batches span <50 ms. Else, with ≥50 visible tokens or timed reasoning, flag `rate` above 10,000 timed tok/s over positive time before short-stream checks. No cluster veto. Use reported output minus positive reasoning, else reported output without thinking, else raw visible estimates after untimed thinking or calibrated estimates otherwise.
 
 #### Scenario: Too few batches
-- **WHEN** a 900-token response arrives as 3 deltas
+- **WHEN** a 900-token response arrives as 3 deltas within 2 ms
 - **THEN** the request is marked burst
 
 #### Scenario: Short reply
@@ -272,8 +281,8 @@ Output deltas (text and tool-call) less than 1 ms after the previous output delt
 - **THEN** the request is not marked burst and has no TPS of its own
 
 #### Scenario: Sub-millisecond gaps
-- **WHEN** 40 deltas of a 200-token response arrive 0.3 ms apart
-- **THEN** they form one arrival batch and the request is marked burst
+- **WHEN** 40 equal deltas of a 200-token response arrive 0.3 ms apart
+- **THEN** there are ten batches; 180 timed tokens in 10.8 ms after the 0.9 ms opening batch trigger `rate` before the evidence gate, so no normal rate or calibration is recorded
 
 #### Scenario: Several events per network read
 - **WHEN** 300 deltas arrive as 60 batches of 5 events, the batches 50 ms apart and the events within a batch less than 0.1 ms apart
@@ -297,7 +306,7 @@ Output deltas (text and tool-call) less than 1 ms after the previous output delt
 
 #### Scenario: Chunked summary then a tool call
 - **WHEN** summary chunks of 20 estimated tokens arrive at 2 s, 6 s and 11 s and a 20-token tool call at 12 s, with usage output 1500 and reasoning 1480
-- **THEN** the request is not marked burst, its rate is 1500 over the 10 s thinking phase plus the output span, it contributes to the model's TPS average and it updates the thinking ratio
+- **THEN** the request is not burst, timed from the first observed thinking boundary at 2 s to the tool delta at 12 s, and updates both the TPS average and thinking ratio
 
 #### Scenario: Summary delivered in one piece
 - **WHEN** one summary chunk of 300 estimated tokens arrives at 8 s and 200 visible tokens then stream in 80 deltas over 4 s
@@ -305,22 +314,22 @@ Output deltas (text and tool-call) less than 1 ms after the previous output delt
 
 #### Scenario: Buffered chain of thought and answer
 - **WHEN** 2000 tokens of thinking and 400 visible tokens arrive together in 4 deltas 15 s after the request
-- **THEN** the request is marked burst by the batch criterion and reports throughput
+- **THEN** the request is burst when those four deltas arrive together without earlier timed reasoning evidence and only throughput is reported
 
 #### Scenario: Backlog when the answer starts
 - **WHEN** a thinking phase closes, 400 of 650 estimated output tokens arrive in 20 deltas within 100 ms of the first text delta, and the remaining 250 stream in 25 deltas over the following 2 s
-- **THEN** the request is not marked burst, because the cluster criterion's windows leave out the first 300 ms of the output phase while its total keeps all 650 tokens
+- **THEN** the request is not burst; arrival concentration alone is not burst evidence
 
 #### Scenario: Several short output phases
 - **WHEN** two output phases separated by 2 s of thinking each receive 10 tokens at 0, 100, 200, 300 and 400 ms after their first output delta
-- **THEN** the request is not marked burst: outside the phase-opening backlog windows only the deltas at 400 ms remain, so the largest window carries 10 of the 100 arriving tokens
+- **THEN** the request is not burst and the intervening thinking time stays in the sustained span
 
 #### Scenario: Flush after normal streaming
 - **WHEN** an output phase streams 100 tokens evenly over 1 s, stalls for 6 s and then 300 tokens arrive within 50 ms
-- **THEN** the request is marked burst by the cluster criterion, because only the backlog window that opens a phase is left out
+- **THEN** the request is not burst; the six-second gap and recovered tokens count toward sustained delivery
 
 ### Requirement: Burst requests report throughput
-A burst request SHALL report throughput, `usage.output / (end − request start)`, in place of generation TPS and SHALL carry a burst flag.
+A burst request SHALL carry a burst flag and report `throughputTps` over total request time instead of generation, active, output or thinking TPS.
 
 #### Scenario: Successful request without deltas
 - **WHEN** a request settles with usage output 120 and no content delta
@@ -332,7 +341,7 @@ A burst request SHALL report throughput, `usage.output / (end − request start)
 
 #### Scenario: Proxy flush after a long wait
 - **WHEN** 10 small deltas arrive in 2 ms after 6 s of silence following a normal 1 s of streaming
-- **THEN** the request is marked burst
+- **THEN** the observed earlier stream prevents treating the request as one buffered response and sustained TPS includes the silence
 
 #### Scenario: Estimator correction at the end
 - **WHEN** `123456`, `789012`, `345678`, `90` and `n` arrive 300 ms apart and the last delta lowers the running estimate
@@ -343,10 +352,10 @@ A burst request SHALL report throughput, `usage.output / (end − request start)
 - **THEN** the request is not marked burst
 
 ### Requirement: Burst requests do not feed calibration or TPS aggregates
-Telemetry from a burst request SHALL be excluded from calibration updates and from the model's TPS average. Its throughput SHALL feed the model's burst throughput average, its TTFT the model's TTFT average, and its tokens and cost the session totals.
+Telemetry from a burst request SHALL be excluded from calibration updates and from the model's TPS average. Its throughput SHALL feed the fallback average only on marked records, alongside eligible non-burst throughputs. All settled bursts contribute their TTFT to the model's TTFT average, and their tokens and cost to session totals.
 
 #### Scenario: Burst request ends
-- **WHEN** a burst request settles with 900 output tokens and cost 0.01
+- **WHEN** a marked burst request settles with 900 output tokens and cost 0.01
 - **THEN** the session totals include its tokens and cost, the model's TPS average is unchanged and its burst throughput average includes the request
 
 ### Requirement: Aborted requests
@@ -375,22 +384,22 @@ Each settled record SHALL include total elapsed time from request start to `mess
 - **THEN** the record carries cost 0.0123
 
 ### Requirement: Pace inside a backlog window
-Only a backlog window opened by an output delta SHALL extend; one opened by a thinking delta lasts 300 ms. The rates that decide the extension SHALL use the intervals of live TPS, each interval's tokens spread evenly over it, up to and including the one ending at the latest delta. The opening delta and the deltas read together with it (each less than 1 ms after the previous one) SHALL NOT count toward these rates.
+Backlog windows SHALL affect only settled `activeTps`. Each visible phase and each resumption after a stall opens one at the end of its opening batch. Exclude that batch from the pace evidence. Spread each subsequent batch's positive arrival estimate uniformly over the interval between batch endpoints. Never use an adjacent-gap chain to define a batch. Durations are clipped to actual delivery in that phase before the next stall.
 
 #### Scenario: Flush in one network read
-- **WHEN** output resumes after a stall with 180 one-token deltas less than 1 ms apart and continues at its earlier pace
-- **THEN** none of the 180 tokens counts toward a rate and the window lasts 300 ms
+- **WHEN** output resumes at 100 tok/s after a stall with 180 one-token deltas at the same instant and continues at the earlier pace
+- **THEN** the 180 tokens are excluded only from the active calculation; the window lasts 300 ms
 
 #### Scenario: Latest delta belongs to the drain
 - **WHEN** 10 tokens arrive every 100 ms for 4 s, output stalls until 6.0 s, and 140 tokens arrive at 6.4 s and again at 6.8 s
-- **THEN** live TPS right after each of the two deltas is at most 100
+- **THEN** the two intervals can extend the active filter, while the live rate retains both the pause and the recovered tokens
 
 ### Requirement: Backlog window extends while a known pace is exceeded
-When at least 1 s of output counted in the request before a backlog window opened, that output's rate SHALL be the reference. The window SHALL then end with the last 300 ms span that starts a multiple of 100 ms after the window opened, ends at most 1.5 s after it, and holds more tokens than 2.5 times the reference yields in a full 300 ms, and never before 300 ms.
+When at least 1 s of visible output remains outside previous windows and stalls, its rate in positive estimated tokens SHALL serve as reference for active filtering. The new window ends with the last 300 ms span starting a multiple of 100 ms after opening, ending by 1.5 s, and containing more than 2.5 times the reference tokens for a full 300 ms. Its minimum is 300 ms.
 
 #### Scenario: Recovery after packet loss
 - **WHEN** output at 60 tokens per second stops for 4.9 s and, after it resumes, about 355 tokens arrive in the first second and 60 per second from then on
-- **THEN** the window extends over the drain and the settled TPS is about 60
+- **THEN** the active window extends over the drain; with sufficient steady output, active TPS is about 60, while the primary sample retains elapsed time and recovered tokens
 
 #### Scenario: Fast flush
 - **WHEN** output at 50 tokens per second stalls for 2 s, resumes with 100 tokens within 100 ms, and continues at 50 tokens per second
@@ -398,7 +407,7 @@ When at least 1 s of output counted in the request before a backlog window opene
 
 #### Scenario: Generation paused
 - **WHEN** output at 100 tokens per second stops for 3 s and resumes at 100 tokens per second without a backlog
-- **THEN** the window lasts 300 ms and the settled TPS is 100
+- **THEN** the active window lasts 300 ms, active TPS is 100 with sufficient retained output and sustained TPS reflects the pause
 
 ### Requirement: Backlog window without a known pace
 Otherwise the window SHALL end at the multiple of 100 ms, 400 ms to 1.5 s after it opened, that shows the largest drop in the arrival rate, if that drop is by more than a factor of 2.5, and at 300 ms if not. The drop SHALL compare the output from 300 ms after the opening up to that point with the output of up to 1.5 s after it, and at least 600 ms of output SHALL follow the point.
@@ -413,7 +422,7 @@ Otherwise the window SHALL end at the multiple of 100 ms, 400 ms to 1.5 s after 
 
 #### Scenario: Stall before a pace is known
 - **WHEN** 10 tokens arrive every 100 ms for 1.2 s, output stalls until 3.8 s, resumes with 10 tokens and 35 tokens every 100 ms until 4.8 s, and continues with 10 tokens every 100 ms until 7.8 s
-- **THEN** settled TPS is 100, and live TPS, which counts part of the drain while it runs, is unavailable or 100 whenever a delta has just arrived once 600 ms of output have followed it
+- **THEN** active TPS is 100, while live and sustained TPS include the pause and every recovery batch
 
 #### Scenario: Speed change later in the answer
 - **WHEN** output starts at 120 tokens per second and drops to 40 after 5 s
@@ -424,31 +433,124 @@ Otherwise the window SHALL end at the multiple of 100 ms, 400 ms to 1.5 s after 
 - **THEN** the window lasts 300 ms
 
 ### Requirement: Backlog windows become final
-A backlog window's end SHALL depend only on the request's earlier output and on the intervals of its own phase that end before the next stall and at most 3 s after the window opened, so that later changes of speed never remove output that already counted. The extension SHALL NOT change which deltas the burst criteria leave out.
+The active window’s end SHALL depend only on earlier visible pace and the intervals of its own phase ending before the next stall and at most 3 s after it opened. Later speed changes SHALL NOT remove earlier counted output. The window SHALL NOT affect sustained or live eligibility, burst classification, calibration or fallback throughput.
 
 #### Scenario: Speed drop after the window is final
 - **WHEN** output arrives at 100 tokens per second for 4 s after the first output delta and at 20 from then on
-- **THEN** the figures keep counting everything that arrived later than 300 ms after the first output delta
+- **THEN** the active diagnostic retains the output after 300 ms and sustained delivery includes all timed output
 
 #### Scenario: Interval crossing the limit
 - **WHEN** a delta arrives 3.1 s after the window opened, 200 ms after the previous one
-- **THEN** its interval counts toward the rates of the request but does not change the window's end
+- **THEN** its interval counts toward both rates but does not change the active window’s end
 
 #### Scenario: Burst criteria with an extended window
 - **WHEN** a backlog window at the start of an answer extends to 1.0 s
-- **THEN** the cluster criterion still leaves out only the first 300 ms of that output phase
+- **THEN** burst evidence still uses the complete visible stream; there is no separate cluster veto
 
 ### Requirement: Requests without a rate report throughput
-A settled request that is not burst, has no settled TPS and has at least 50 output-stream tokens, counted as for burst detection, SHALL record its throughput, `usage.output` (or its estimate) over the time from request start to end. It SHALL NOT carry a burst flag for that reason, and it SHALL update the calibration like any other non-burst request. Aborted requests SHALL NOT record a throughput.
+A settled non-burst without sustained TPS and with ≥50 visible tokens by the burst size rule SHALL record `throughputTps` as total output divided by total request seconds when positive. This does not mark a burst or change calibration rules. Rated requests and aborts SHALL NOT record `throughputTps`. The independent `endToEndTps` diagnostic is not subject to this size threshold.
 
 #### Scenario: Deltas at least 500 ms apart
-- **WHEN** a 1200-token answer arrives in groups of 36 tokens every 600 ms and the request takes 21 s
-- **THEN** it has no settled TPS, is not marked burst and records a throughput of about 57 tokens per second
+- **WHEN** a 1,200-token answer arrives in 30 batches of 40 every 600 ms over 17.4 s, the request takes 21 s
+- **THEN** 1,160 timed tokens yield 66.7 sustained tok/s, no active rate and no fallback; end-to-end is about 57.1
 
 #### Scenario: Whole answer within 100 ms
-- **WHEN** 600 tokens arrive in 30 batches within 100 ms after a wait of 10 s
-- **THEN** the request has no settled TPS, is not marked burst and records a throughput of about 59 tokens per second
+- **WHEN** 600 tokens arrive as 30 equal batches spanning 100 ms after 10 s TTFT
+- **THEN** the normal rate is 5,800 tok/s, the end-to-end rate about 59.4 and there is no fallback
 
 #### Scenario: Very few tokens
 - **WHEN** a 20-token tool call settles without a rate
-- **THEN** it records no throughput
+- **THEN** it records no fallback throughput and still reports end-to-end when elapsed time is positive
+
+#### Scenario: Too little independent timing
+- **WHEN** a 300-token settled answer arrives in three batches spanning 400 ms after 1.4 s TTFT
+- **THEN** it is not a burst, has no sustained or active speed and has fallback throughput about 166.67 tok/s
+
+### Requirement: Timed reasoning evidence
+Inclusive timing SHALL require that the very first thinking block precedes visible content and itself streams. A prior hidden block disqualifies inclusive timing. Measure from that block’s TTFT boundary through its last thinking delta. Require separated timing over half or more of that span and either ≥1 s span or ≥50 ms with five thinking batches, four separated gaps and 32 positive raw estimated tokens. Otherwise use visible-only delivery. Never qualify from block closure or tool delays.
+
+#### Scenario: Long queued reasoning
+- **WHEN** 7,001 one-token thinking deltas drain 0.15 ms apart beginning at the start event before a simultaneous final 20-token tool call
+- **THEN** the 1.05 s drain does not qualify, the tool alone is unrated and no primary speed enters history
+
+#### Scenario: Hidden reasoning before a dense chain
+- **WHEN** a hidden block precedes a 400-token streamed block over 200 ms and an atomic 60-token tool call, with aggregate reasoning 2,000 and output 2,060
+- **THEN** only visible delivery is eligible for evaluation, the atomic tool yields no sustained rate, and all 2,060 tokens enter the end-to-end numerator
+
+#### Scenario: Late summary with no timed reasoning
+- **WHEN** an entire summary appears with its start at 10 s followed by ten visible batches of ten tokens every 10 ms at +10 through +100 ms, usage output 900 and reasoning 800
+- **THEN** TTFT remains 10 s, sustained TPS is 90 / 0.09 = 1,000 rather than 9,000 and end-to-end includes all 900
+
+#### Scenario: Earlier observed start
+- **WHEN** the same summary arrives at 10 s after its start at 8 s
+- **THEN** the 2 s observed reasoning interval qualifies and sustained TPS is 900 / 2.1
+
+#### Scenario: Fast reasoning then an atomic tool call
+- **WHEN** 400 thinking tokens stream in 200 distinct batches over 200 ms before a single 60-token tool call at +230 ms
+- **THEN** the request contributes 2,000 tok/s to the primary average and is not a burst; a simultaneous flush of all the content with no earlier start has no such sample
+
+### Requirement: Evidence of separated arrivals
+Adjacent same-stream deltas ≥0.25 ms apart SHALL form separated gaps. Sum their lengths separately for leading thinking and visible output, ignoring gaps within the opening visible batch. For thinking add explicit start to first delta if ≥0.25 ms without counting it as a gap. This evidence SHALL NOT change token allocation. Check burst guards before normal eligibility; only the rate guard overrides qualifying reasoning.
+
+#### Scenario: A single queue looks long
+- **WHEN** a 900-token visible flush without thinking drains as 900 deltas 0.15 ms apart
+- **THEN** it is a `few-batches` burst, not a normal sample, despite about 135 ms of client processing
+
+#### Scenario: A few scheduler pauses during a queue drain
+- **WHEN** 900 visible one-token deltas drain at 0.15 ms spacing except four intervals of 0.3 ms
+- **THEN** separated time is only 1.2 ms of more than 135 ms, so the request is unrated, not a burst, and supplies no primary speed
+
+#### Scenario: Opening backlog crosses a batch boundary
+- **WHEN** 228 visible tokens arrive over 1.8 s including an opening 50 split 17/17/16 at 0/1/2 ms, followed by sustained delivery
+- **THEN** 211 timed tokens yield 117.2 tok/s; the same opening delivered simultaneously gives 178 timed tokens and 98.9 tok/s
+
+### Requirement: Bounded arrival batches
+Deltas in the same phase SHALL share a batch only while less than 1 ms from its first arrival. The end of the last batch SHALL advance to its final arrival even at settlement. No token or elapsed interval SHALL be counted twice, and batch boundaries SHALL NOT erase late time.
+
+#### Scenario: Transport granularity changes mid-stream
+- **WHEN** 750 groups of four tokens arrive every 2 ms starting at 0, then 2,000 single tokens every 0.5 ms starting at 1498.5 ms
+- **THEN** 4,996 timed tokens over 2,498 ms give 2,000 tok/s, not 3,669
+
+#### Scenario: Uniform sub-millisecond delivery
+- **WHEN** 4,000 one-token deltas arrive every 0.5 ms after either 100 or 3,000 ms of TTFT
+- **THEN** both streams are rated near 2,000 tok/s without a burst flag and only the latter has the longer TTFT
+
+### Requirement: Matching timed tokens to observed time
+Inclusive timing SHALL use all output over TTFT to final content. Otherwise measure from the end of the first visible batch through the last visible delta and visible usage scaled by the positive visible estimate share after the first visible batch, zero tokens and span without visible estimates. With observed thinking, no inclusive timing and no positive breakdown, use raw visible estimates for speed. Live uses corresponding estimates and exclusions.
+
+#### Scenario: A sparse summary and a tool
+- **WHEN** thinking opens at 2 s, a summary arrives at 3.5 s and tool arguments finish at 4 s in 20 batches spanning 300 ms, and usage including reasoning is 1,000
+- **THEN** the sustained rate is 500 tok/s; neither the initial 2 s nor later tool execution is timed
+
+#### Scenario: No exposed reasoning boundary
+- **WHEN** only text streams, usage includes 900 reasoning tokens and 200 visible tokens, of which the initial batch represents 5%
+- **THEN** only 190 visible tokens enter the sustained numerator
+
+### Requirement: Short-stream evidence
+For visible delivery the system SHALL require five visible batches, four separated visible gaps occupying at least half the visible span, at least 50 ms from first batch end to last visible delta, and either at least 32 timed tokens or a visible span of at least 1 s. Timed reasoning evidence independently qualifies. Require positive timed tokens and duration. Insufficient evidence SHALL leave TPS absent, never substitute the request-wide rate for a normal sample.
+
+#### Scenario: A short coding turn
+- **WHEN** 228 visible tokens arrive one every 0.5 ms beginning 1.4 s after submission
+- **THEN** TTFT is 1.4 s. The first two tokens span 0.5 ms; 226 timed tokens over 113 ms yield 2,000 tok/s even without a ticker frame. No active rate or fallback is available
+
+#### Scenario: A handful of widely spaced chunks
+- **WHEN** three visible batches arrive over 400 ms without thinking
+- **THEN** no sustained or active rate is available and it is not labelled a single flush
+
+### Requirement: Diagnostic rates
+Records SHALL expose `endToEndTps` for positive output over positive request seconds, including TTFT and trailing protocol delay; `stallRatio` for positive sustained time as stall duration divided by that time; and `activeTps` only when sustained TPS exists, at least 1 s survives active filtering and the retained token estimate is positive. No diagnostic replaces a primary sample.
+
+#### Scenario: Paused stream
+- **WHEN** two uniform 1 s stretches at 1,500 tok/s surround a 1.5 s pause that ends in a 1-token batch, with 3,002 total output, a 1-token opening batch and 5 s total request time
+- **THEN** sustained TPS is 3001 / 3.5 ≈ 857.4, filtered active TPS is 1,500, stall ratio is 1.5 / 3.5 and end-to-end TPS is 600.4
+
+### Requirement: Matched active intervals
+Visible-only `activeTps` SHALL divide the visible token basis scaled to retained positive arrivals by retained visible seconds, excluding phase-opening windows, stalls and recovery windows. Inclusive timing instead keeps the thinking and initial answer, subtracting only stall durations, recovery windows and their corresponding visible tokens from sustained totals. Neither filter changes billing, TTFT or the sustained numerator and duration.
+
+#### Scenario: Clean but too short for an independent baseline
+- **WHEN** a qualified visible stream lasts 1.2 s and has a 300 ms initial filter
+- **THEN** the primary rate is available, but the remaining 900 ms provide no active diagnostic
+
+#### Scenario: Enough retained time
+- **WHEN** 10 tokens arrive every 100 ms from 0 through 1.3 s without stalls
+- **THEN** 1 s remains after filtering and both rates are 100 tok/s

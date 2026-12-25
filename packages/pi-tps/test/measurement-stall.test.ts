@@ -11,7 +11,7 @@ afterEach(async () => {
 
 describe("request measurement stalls", () => {
 	// request-measurement: Stall detection.
-	it("excludes a mid-stream network stall from the settled rate", async () => {
+	it("includes a mid-stream stall in sustained but not active speed", async () => {
 		pi = await startPi({ extensions: ["pi-tps"] });
 		pi.provider.respond(
 			reply([tokens(150, { tokensPerSecond: 100 }), pause(1500), tokens(150, { tokensPerSecond: 100 })]),
@@ -22,11 +22,12 @@ describe("request measurement stalls", () => {
 		expect(record?.burst).toBe(false);
 		expect(record?.stallCount).toBe(1);
 		expect(record?.stallMs).toBeGreaterThanOrEqual(1350);
-		expectNear(record?.tps, 100);
+		expectNear(record?.tps, 300 / 4.5);
+		expectNear(record?.activeTps, 100);
 	});
 
 	// request-measurement: Backlog window extends while a known pace is exceeded.
-	it("does not raise the live or settled speed while a backlog drains for a second after a stall", async () => {
+	it("keeps the visible recovery in the live and sustained rates but not in active pace", async () => {
 		pi = await startPi({ extensions: ["pi-tps"] });
 		pi.provider.respond(
 			reply([
@@ -42,9 +43,11 @@ describe("request measurement stalls", () => {
 		const live = streaming(pi).filter((snapshot) => snapshot.elapsedMs >= 4600 && snapshot.liveTps !== undefined);
 		expect(live.filter((snapshot) => snapshot.elapsedMs < 5400).length).toBeGreaterThan(3);
 		expect(live.filter((snapshot) => snapshot.elapsedMs >= 5600).length).toBeGreaterThan(3);
-		for (const snapshot of live) expectNear(snapshot.liveTps, 100);
+		expect(live.some((s) => (s.liveTps ?? 0) < 80)).toBe(true);
+		expect(live.some((s) => (s.liveTps ?? 0) > 120)).toBe(true);
 		const [record] = requestRecords(pi);
 		expect(record?.burst).toBe(false);
-		expectNear(record?.tps, 100);
+		expectNear(record?.tps, 850 / 7);
+		expectNear(record?.activeTps, 100);
 	});
 });
