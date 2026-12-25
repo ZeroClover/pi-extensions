@@ -1,5 +1,14 @@
 # @zeroclover/pi-tps
 
+## 0.5.0
+
+### Minor Changes
+
+- The footer now measures sustained delivery at the client, including pauses. Fast replies can be measured in under a second. Waiting for the first token or for a tool to run does not lower the rate.
+- A buffered flush or a reply with too little timing evidence can still show request throughput (`↯`) instead of a normal average. Client arrival times cannot reveal the server's decode speed.
+- **Breaking telemetry change:** `tps`, `liveTps`, `generationMs` and `generatedTokens` use the new timing rules. New records carry `rateBasis: "sustained"`. The `cluster` burst reason is removed. Earlier records still count towards totals and TTFT, but no longer contribute speed samples.
+- The adaptive startup and recovery filter now applies only to `activeTps`. Telemetry also reports `endToEndTps`, `stallRatio`, measurement coverage and per-model TPS and TTFT percentiles.
+
 ## 0.4.0
 
 ### Minor Changes

@@ -84,6 +84,10 @@
   dir: packages/pi-tps
   intents:
     - sweet-wolves-jump
+"@zeroclover/pi-tps@0.5.0":
+  dir: packages/pi-tps
+  intents:
+    - warm-hounds-sing
 "@zeroclover/pi-web-access@0.1.0":
   dir: packages/pi-web-access
   intents:
