@@ -217,7 +217,7 @@ All durations use a monotonic clock (`performance.now`).
 
 ### Thinking by backend
 
-The table shows when each Pi 1.11 adapter signals a thinking phase and which reasoning token counts it reports. One provider can use several adapters (Fireworks, OpenCode, and Cloudflare AI Gateway do).
+The table shows when each Pi 1.12 adapter signals a thinking phase and which reasoning token counts it reports. One provider can use several adapters (Fireworks, OpenCode, and Cloudflare AI Gateway do).
 
 | Backend | Start of a thinking block | Hidden reasoning | `usage.reasoning` |
 |---|---|---|---|
