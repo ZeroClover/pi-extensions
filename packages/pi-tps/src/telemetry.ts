@@ -12,7 +12,7 @@ export const REQUEST_CHANNEL = "pi-tps:request";
 
 export const TELEMETRY_VERSION = 2;
 
-export type BurstReason = "few-batches" | "cluster" | "rate";
+export type BurstReason = "few-batches" | "rate";
 export type ThinkingKind = "none" | "hidden" | "streamed";
 
 /** A provider and one of its models. */
@@ -38,6 +38,10 @@ export interface RequestRecord {
 	outputMs: number;
 	generationMs: number;
 	generatedTokens: number;
+	rateBasis?: "sustained";
+	activeTps?: number;
+	endToEndTps?: number;
+	stallRatio?: number;
 	tps?: number;
 	outputTps?: number;
 	thinkingTps?: number;
@@ -74,8 +78,17 @@ export interface Averages {
 	ttftMs?: number;
 }
 
+export interface Percentiles {
+	p10: number;
+	p50: number;
+	p95: number;
+}
+export interface ModelSummary {
+	average: Averages;
+	stats?: { settled: number; rated: number; coverage?: number; tps?: Percentiles; ttftMs?: Percentiles };
+}
 /** Figures of the request in flight. */
-export interface LiveSnapshot {
+export interface LiveSnapshot extends ModelSummary {
 	phase: "waiting" | "streaming";
 	provider: string;
 	model: string;
@@ -87,16 +100,14 @@ export interface LiveSnapshot {
 	thinkingTokens?: number;
 	thinkingMs?: number;
 	thinking: ThinkingKind;
-	average: Averages;
 }
 
 /** A run is active between requests, typically while tools execute. */
-export interface WorkingSnapshot {
+export interface WorkingSnapshot extends ModelSummary {
 	phase: "working";
 	elapsedMs: number;
 	requests: number;
 	outputTokens: number;
-	average: Averages;
 }
 
 /** Sums over every run on the branch, aborted runs included. */
@@ -114,9 +125,8 @@ export interface SessionTotals {
 }
 
 /** No run is active. */
-export interface IdleSnapshot {
+export interface IdleSnapshot extends ModelSummary {
 	phase: "idle";
-	average: Averages;
 	session?: SessionTotals;
 }
 
@@ -142,6 +152,9 @@ const OPTIONAL_NUMBERS = [
 	"outputTps",
 	"thinkingTps",
 	"throughputTps",
+	"activeTps",
+	"endToEndTps",
+	"stallRatio",
 	"thinkingMs",
 	"thinkingTokens",
 	"reasoningTokens",
@@ -173,6 +186,7 @@ function parseRequestRecord(data: unknown): RequestRecord | undefined {
 		responseModel,
 		requested,
 		burstReason,
+		rateBasis,
 	} = data;
 	if (
 		(outcome !== "settled" && outcome !== "aborted") ||
@@ -223,13 +237,15 @@ function parseRequestRecord(data: unknown): RequestRecord | undefined {
 			record.requested = { provider: reqProvider, model: reqModel };
 		}
 	}
-	if (burstReason === "few-batches" || burstReason === "cluster" || burstReason === "rate") {
+	if (rateBasis === "sustained") record.rateBasis = rateBasis;
+	if (burstReason === "few-batches" || burstReason === "rate") {
 		record.burstReason = burstReason;
 	}
 	for (const key of OPTIONAL_NUMBERS) {
 		const value = data[key];
 		if (value === undefined) continue;
 		if (!finite(value) || (key !== "clockSkewMs" && value < 0)) return undefined;
+		if (key === "stallRatio" && value > 1) return undefined;
 		record[key] = value;
 	}
 	return record;

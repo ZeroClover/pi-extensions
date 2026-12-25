@@ -58,9 +58,9 @@ describe("calibration", () => {
 	});
 
 	// request-measurement: Requests without a rate report throughput.
-	it("still learns the ratio from an answer whose groups are too far apart to rate", async () => {
+	it("still learns the ratio from an answer with too few separated groups to rate", async () => {
 		pi = await startPi({ extensions: ["pi-tps"], agentDir });
-		const groups = Array.from({ length: 10 }, () => [tokens(30), pause(600)]).flat();
+		const groups = Array.from({ length: 3 }, () => [tokens(100), pause(100)]).flat();
 		pi.provider.respond(reply(groups, { usage: { output: 600 } }));
 		await pi.prompt("groups");
 

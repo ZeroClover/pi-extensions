@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { type Pi, pause, reply, startPi, tokens } from "../../../tools/e2e/src/index.ts";
+import { type Pi, pause, reply, startPi, tokens, toolCall } from "../../../tools/e2e/src/index.ts";
 import { expectNear, lastIdle, persistedRuns, requestRecords, runRecords, streaming } from "./fixtures.ts";
 
 let pi: Pi | undefined;
@@ -15,6 +15,21 @@ async function start(): Promise<Pi> {
 }
 
 describe("request measurement", () => {
+	// telemetry-history: Run duration includes tools, unlike per-request delivery.
+	it("includes real tool time only in run elapsed time", async () => {
+		const session = await start();
+		session.provider.respond(
+			reply(toolCall("bash", { command: "sleep 0.2; printf checked" })),
+			reply(tokens(100, { tokensPerSecond: 200 })),
+		);
+		await session.prompt("Verify locally");
+		expect(session.toolResults()).toEqual(["checked"]);
+		const run = runRecords(session)[0];
+		if (!run) throw Error("No measured run");
+		expect(run.elapsedMs - run.requests.reduce((n, x) => n + x.elapsedMs, 0)).toBeGreaterThanOrEqual(180);
+		expectNear(run.requests[1]?.tps, 200);
+		expect(run.requests[1]?.stallCount).toBe(0);
+	});
 	// request-measurement: Time to successful response headers.
 	it("records successful response and upgrade headers and omits headers from failed attempts", async () => {
 		const session = await start();
@@ -66,7 +81,7 @@ describe("request measurement", () => {
 	});
 
 	// request-measurement: Backlog window without a known pace.
-	it("does not count a backlog released over the first second of the answer", async () => {
+	it("filters a first-second backlog only in the active diagnostic", async () => {
 		const session = await start();
 		session.provider.respond(
 			reply([pause(1000), tokens(400, { tokensPerSecond: 400 }), tokens(300, { tokensPerSecond: 60 })]),
@@ -75,10 +90,12 @@ describe("request measurement", () => {
 
 		const live = streaming(session).filter((snapshot) => snapshot.elapsedMs >= 2800 && snapshot.liveTps !== undefined);
 		expect(live.length).toBeGreaterThan(3);
-		for (const snapshot of live) expectNear(snapshot.liveTps, 60);
+		expect(live.some((s) => (s.liveTps ?? 0) > 150)).toBe(true);
+		expectNear(live.at(-1)?.liveTps, 60);
 		const [record] = requestRecords(session);
 		expect(record?.burst).toBe(false);
-		expectNear(record?.tps, 60);
+		expectNear(record?.tps, 700 / 6);
+		expectNear(record?.activeTps, 60);
 	});
 
 	// request-measurement: Backlog windows become final.
@@ -87,12 +104,12 @@ describe("request measurement", () => {
 		session.provider.respond(reply([tokens(480, { tokensPerSecond: 120 }), tokens(160, { tokensPerSecond: 40 })]));
 		await session.prompt("slow down");
 
-		// 3.7 s at 120 and 4 s at 40 tok/s.
-		expectNear(requestRecords(session)[0]?.tps, 78);
+		expectNear(requestRecords(session)[0]?.tps, 80);
+		expectNear(requestRecords(session)[0]?.activeTps, 78);
 	});
 
 	// request-measurement: Backlog windows become final, Burst detection.
-	it("still recognises a flush in the first second of a fast answer as a burst", async () => {
+	it("does not veto a sustained stream because of one dense peak", async () => {
 		const session = await start();
 		session.provider.respond(
 			reply([tokens(100, { tokensPerSecond: 250 }), tokens(400), tokens(150, { tokensPerSecond: 100 })]),
@@ -100,8 +117,8 @@ describe("request measurement", () => {
 		await session.prompt("flush after a fast start");
 
 		const [record] = requestRecords(session);
-		expect(record?.burst).toBe(true);
-		expect(record?.burstReason).toBe("cluster");
+		expect(record?.burst).toBe(false);
+		expectNear(record?.tps, 650 / 1.9);
 	});
 
 	// request-measurement: Burst detection, Burst requests do not feed calibration or TPS aggregates.

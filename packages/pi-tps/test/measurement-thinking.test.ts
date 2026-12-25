@@ -50,7 +50,7 @@ describe("request measurement thinking", () => {
 	];
 
 	// request-measurement: Settlement from provider usage.
-	it("does not count the backlog of an outage in the answer as generated during delivery", async () => {
+	it("subtracts the backlog of an outage only from active speed", async () => {
 		pi = await startPi({ extensions: ["pi-tps"] });
 		const steps = [thinking(100, { tokensPerSecond: 100 }), ...answerWithOutage()];
 		pi.provider.respond(reply(steps), reply(steps, { usage: { output: 2100, reasoning: 100 } }));
@@ -64,9 +64,11 @@ describe("request measurement thinking", () => {
 			expect(record.stallCount).toBe(1);
 		}
 		expectNear(records[0]?.tps, 100);
+		expectNear(records[0]?.activeTps, 100);
 		// The answer's 2000 reported tokens are 4 times its estimate, and so is the backlog window's share of about 230
 		// (200 at once, 30 in the next 300 ms): 2100 - 920 over 3.7 s.
-		expectNear(records[1]?.tps, 320);
+		expectNear(records[1]?.activeTps, 320);
+		expectNear(records[1]?.tps, 2100 / 6);
 	});
 
 	// request-measurement: Settlement from provider usage.
@@ -79,8 +81,9 @@ describe("request measurement thinking", () => {
 		await pi.prompt("calibrate");
 		await pi.prompt("outage after hidden thinking");
 
-		// 1500 tokens less the 231 or so of the backlog window, over 1 s of thinking and 2.7 s of output.
-		expectNear(requestRecords(pi)[1]?.tps, 345);
+		// No breakdown: only the visible 500 tokens over 5 s are observable.
+		expectNear(requestRecords(pi)[1]?.tps, 100);
+		expectNear(requestRecords(pi)[1]?.activeTps, 100);
 	});
 
 	// request-measurement: Settlement from provider usage.
@@ -90,12 +93,12 @@ describe("request measurement thinking", () => {
 		pi.provider.respond(reply([hiddenThinking(2000), ...groups], { usage: { output: 240 } }));
 		await pi.prompt("groups after hidden thinking");
 
-		// Nine of the ten groups end a stall: a tenth of the 240 tokens remains, over 2 s of thinking.
-		expectNear(requestRecords(pi)[0]?.tps, 12);
+		expectNear(requestRecords(pi)[0]?.tps, 50);
+		expect(requestRecords(pi)[0]?.activeTps).toBeUndefined();
 	});
 
 	// request-measurement: Settlement from provider usage, Requests without a rate report throughput.
-	it("shows a throughput instead of a speed near 0 when all of the answer arrived as backlog", async () => {
+	it("measures even fully stalled delivery from visible increments without usage", async () => {
 		pi = await startPi({ extensions: ["pi-tps"] });
 		const groups = Array.from({ length: 5 }, () => [pause(600), tokens(25)]).flat();
 		pi.provider.respond(
@@ -109,7 +112,8 @@ describe("request measurement thinking", () => {
 		const record = requestRecords(pi)[1];
 		expect(record?.estimated).toBe(true);
 		expect(record?.burst).toBe(false);
-		expect(record?.tps).toBeUndefined();
-		expect(record?.throughputTps).toBeGreaterThan(0);
+		expectNear(record?.tps, 125 / 3);
+		expect(record?.activeTps).toBeUndefined();
+		expect(record?.throughputTps).toBeUndefined();
 	});
 });
