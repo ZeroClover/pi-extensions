@@ -89,6 +89,8 @@ export interface Percentiles {
 	p95: number;
 }
 export interface ModelSummary {
+	/** Typical recent delivery speed, independent of the smoothed sustained average. */
+	stableTps?: number;
 	average: Averages;
 	stats?: { settled: number; rated: number; coverage?: number; tps?: Percentiles; ttftMs?: Percentiles };
 }

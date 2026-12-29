@@ -1,6 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type ColorSpec, type MetricConfig, type MetricSettings, selectColor, type TpsConfig } from "./config.ts";
-import type { Averages, StatusSnapshot } from "./telemetry.ts";
+import type { StatusSnapshot } from "./telemetry.ts";
 
 const MEAN = "x̄";
 const BURST = "↯";
@@ -68,21 +68,23 @@ export function renderSnapshot(
 	const base = (text: string): string => paint(theme, style.baseColor, text);
 	const sep = paint(theme, style.separatorColor, style.separator);
 
-	const avgTps = (average: Averages, prefix: string, suffix: string): string | undefined => {
-		if (average.tps !== undefined) return base(`${prefix}${MEAN}${average.tps.toFixed(1)}${suffix}`);
+	const { average, stableTps } = snapshot;
+	const reference = stableTps ?? average.tps;
+	const formatTps = (prefix: string, suffix: string): string | undefined => {
+		if (reference !== undefined)
+			return base(`${prefix}${stableTps === undefined ? MEAN : "≈"}${reference.toFixed(1)}${suffix}`);
 		if (average.burstTps !== undefined) {
 			return `${base(`${prefix}${MEAN}`)}${paint(theme, style.burstColor, BURST)}${base(`${average.burstTps.toFixed(1)}${suffix}`)}`;
 		}
 		return undefined;
 	};
-	const avgTtft = (average: Averages): string =>
+	const avgTtft = (): string =>
 		base(`TTFT ${average.ttftMs === undefined ? "-" : `${MEAN}${formatDuration(average.ttftMs)}`}`);
 
 	if (snapshot.phase === "working") {
-		const { average } = snapshot;
 		return `${base(indicator)} ${[
-			avgTps(average, "", " TPS") ?? base("- TPS"),
-			avgTtft(average),
+			formatTps("", " TPS") ?? base("- TPS"),
+			avgTtft(),
 			base(`run ${formatDuration(snapshot.elapsedMs)}`),
 			base(`${snapshot.requests}➤`),
 			base(`↓${formatTokens(snapshot.outputTokens)}`),
@@ -90,18 +92,18 @@ export function renderSnapshot(
 	}
 
 	if (snapshot.phase !== "idle") {
-		const { liveTps, average } = snapshot;
+		const { liveTps } = snapshot;
 		const tpsCol =
 			liveTps === undefined
 				? style.baseColor
 				: metricColor(
 						metrics.tps,
-						average.tps === undefined ? undefined : (liveTps / average.tps) * 100,
+						reference === undefined ? undefined : (liveTps / reference) * 100,
 						liveTps,
 						style.baseColor,
 					);
 		const tpsVal = liveTps === undefined ? "-" : liveTps.toFixed(1);
-		const tpsRef = avgTps(average, " (", ")");
+		const tpsRef = formatTps(" (", ")");
 		const tpsField = tpsRef
 			? `${paint(theme, tpsCol, tpsVal)}${tpsRef}${paint(theme, tpsCol, " TPS")}`
 			: paint(theme, tpsCol, `${tpsVal} TPS`);
@@ -142,8 +144,8 @@ export function renderSnapshot(
 	if (!session) return `${base("- TPS")}${sep}${base("TTFT -")}`;
 	const marker = session.lastAborted ? theme.fg("error", "✗") : theme.fg("success", "✓");
 	const fields: string[] = [
-		avgTps(snapshot.average, "", " TPS") ?? base("- TPS"),
-		avgTtft(snapshot.average),
+		formatTps("", " TPS") ?? base("- TPS"),
+		avgTtft(),
 		base(`${session.runs} ${session.runs === 1 ? "run" : "runs"} in ${formatDuration(session.elapsedMs)}`),
 		base(`${session.requests}➤`),
 	];

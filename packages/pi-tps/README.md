@@ -1,10 +1,10 @@
 # pi-tps
 
-Pi's footer shows how fast output reaches you (TPS) and how long you waited for the first token (TTFT). Live figures sit beside the serving model's smoothed averages. Between requests the footer shows run progress; when idle it shows model averages and branch totals.
+Pi's footer shows how fast output reaches you (TPS) and how long you waited for the first token (TTFT). Live figures sit beside the serving model's typical speed and average TTFT. Between requests the footer shows run progress; when idle it shows those references and branch totals.
 
 - Measures TTFT, thinking and visible output tokens, sustained delivery speed (TPS), stalls, and burst delivery (responses buffered and flushed at once by a proxy).
 - Counts streamed GPT output with [gpt-tokenizer](https://github.com/niieani/gpt-tokenizer); calibrates [tokenx](https://github.com/johannschopplich/tokenx) estimates for other routes.
-- Stores one record per run in the session file so averages and totals survive resume, `/reload`, and `/tree`.
+- Stores one record per run in the session file so references and totals survive resume, `/reload`, and `/tree`.
 - Publishes live status and settled telemetry on Pi's event bus for other extensions.
 
 ## Install
@@ -30,30 +30,30 @@ Visibility resets to `enabled` from the configuration on `/reload` or session sw
 
 ## Reading the readout
 
-The readout occupies one line in Pi's footer. It tracks a **run**: everything Pi does for one prompt from submission until Pi stops on its own, including all model requests, tool calls, automatic retries, and queued follow-ups. While a request is in flight, the line compares it against the model's usual figures; when no run is active, it shows those averages alongside totals for the current branch.
+The readout occupies one line in Pi's footer. It tracks a **run**: everything Pi does for one prompt from submission until Pi stops on its own, including all model requests, tool calls, automatic retries, and queued follow-ups. While a request is in flight, the line compares it against the model's usual figures; when no run is active, it shows those references alongside totals for the current branch.
 
 ### What you see
 
-A spinner (`⠋⠙⠹…`) at the start of the line means a run is active; `✓` or `✗` means the last run has finished. With the current model averaging 52.3 tok/s and 1.1 s TTFT, the line goes through states like these:
+A spinner (`⠋⠙⠹…`) at the start of the line means a run is active; `✓` or `✗` means the last run has finished. With typical speed at 52.3 tok/s and average TTFT at 1.1 s, the line goes through states like these:
 
 ```text
 ⠋ - TPS | TTFT 1.4s
-⠹ - (x̄52.3) TPS | TTFT 2.0s (x̄1.1s) | 2➤
-⠼ 68.3 (x̄52.3) TPS | TTFT 0.6s (x̄1.1s) | ↓1.2K | ⠿1.9K 4.0s | 2➤
-⠧ - (x̄52.3) TPS | TTFT 4.2s (x̄1.1s) | ⠿4.0s
-⠇ x̄52.4 TPS | TTFT x̄1.0s | run 12.3s | 1➤ | ↓1.6K
-✓ x̄52.4 TPS | TTFT x̄1.0s | 3 runs in 4m 12s | 14➤ | ↑40K ◎88% | ↓6.2K | ⠿2.1K | $0.050
-✗ x̄52.1 TPS | TTFT x̄1.0s | 4 runs in 4m 17s | 15➤ | ↑46K ◎89% | ↓6.3K | ⠿2.1K | $0.054
+⠹ - (≈52.3) TPS | TTFT 2.0s (x̄1.1s) | 2➤
+⠼ 68.3 (≈52.3) TPS | TTFT 0.6s (x̄1.1s) | ↓1.2K | ⠿1.9K 4.0s | 2➤
+⠧ - (≈52.3) TPS | TTFT 4.2s (x̄1.1s) | ⠿4.0s
+⠇ ≈52.4 TPS | TTFT x̄1.0s | run 12.3s | 1➤ | ↓1.6K
+✓ ≈52.4 TPS | TTFT x̄1.0s | 3 runs in 4m 12s | 14➤ | ↑40K ◎88% | ↓6.2K | ⠿2.1K | $0.050
+✗ ≈52.1 TPS | TTFT x̄1.0s | 4 runs in 4m 17s | 15➤ | ↑46K ◎89% | ↓6.3K | ⠿2.1K | $0.054
 ✓ x̄↯225.0 TPS | TTFT x̄4.0s | 2 runs in 9.1s | 2➤ | ↑6.2K | ↓1.8K | $0.0040
 - TPS | TTFT -
 ```
 
-1. **Waiting, first request of a model:** Request sent, `TTFT` counting up; no average on this branch yet.
-2. **Waiting:** Second request of the run; live TPS is `-` until tokens arrive, with averages in parentheses.
+1. **Waiting, first request of a model:** Request sent, `TTFT` counting up; no reference on this branch yet.
+2. **Waiting:** Second request of the run; live TPS is `-` until tokens arrive, with references in parentheses.
 3. **Streaming:** Thinking or answering; live figures for this request update about 10 times per second.
 4. **Streaming, hidden thinking:** The model thinks without streaming its thoughts (for example OpenAI reasoning models); only thinking time is shown, and `TTFT` keeps counting until content arrives.
-5. **Working:** Between requests (usually while a tool runs); shows the current model's averages (already updated with the just-finished request), run elapsed time, request count, and output so far.
-6. **Idle:** After three runs; shows the current model's averages and branch totals across all runs.
+5. **Working:** Between requests (usually while a tool runs); shows the current model's references (already updated with the just-finished request), run elapsed time, request count, and output so far.
+6. **Idle:** After three runs; shows the current model's references and branch totals across all runs.
 7. **Idle after an aborted run:** Stopped with Escape; branch totals still include the aborted run.
 8. **Idle with no normal sample yet:** If the only substantial replies were single flushes or too sparse to time, `↯` marks average request throughput instead.
 9. **No data:** Nothing has been measured on this branch yet.
@@ -64,9 +64,10 @@ Fields are separated by ` | ` (see `separator` in [Configuration](#configuration
 
 | Field | Shown in | Meaning |
 |---|---|---|
-| `68.3 (x̄52.3) TPS` | Waiting, streaming | Live sustained TPS (including reliably timed thinking) of the request in flight, followed by the serving model's average TPS in parentheses when available. Shows `-` before enough data arrives or during hidden thinking. |
-| `x̄52.4 TPS` | Working, idle | Smoothed average TPS of the current model (`- TPS` when none). |
-| `x̄↯225.0 TPS`, `(x̄↯225.0)` | All | Average throughput (output tokens divided by total request time, wait included), shown in place of average TPS while the model has no request with a sustained rate. |
+| `68.3 (≈52.3) TPS` | Waiting, streaming | Live sustained TPS (including reliably timed thinking) of the request in flight, followed by the serving model's TPS reference in parentheses when available. Shows `-` before enough data arrives or during hidden thinking. |
+| `≈52.4 TPS` | Working, idle | Typical speed of the current model. The footer falls back to `x̄` sustained average, then `x̄↯` throughput, then `- TPS`. |
+| `x̄52.4 TPS`, `(x̄52.4)` | All | Smoothed sustained average when all rated samples have zero weight. |
+| `x̄↯225.0 TPS`, `(x̄↯225.0)` | All | Average throughput (output tokens divided by total request time, wait included), shown in place of typical speed while the model has no request with a sustained rate. |
 | `TTFT 0.6s (x̄1.1s)` | Waiting, streaming | Time to first token of the request in flight, followed by the serving model's average TTFT. Counts up while waiting (and during hidden thinking) and freezes when the first piece arrives. |
 | `TTFT x̄1.0s` | Working, idle | Smoothed average TTFT of the current model (`TTFT -` when none). |
 | `↓1.2K` | Streaming, working, idle | Visible output tokens (answer text and tool-call arguments, excluding thinking): live estimate for the current request while streaming, run total while working, and session total when idle. |
@@ -84,26 +85,33 @@ Fields are separated by ` | ` (see `separator` in [Configuration](#configuration
 | `⠋⠙⠹…` | A run is active. With animation disabled, the first frame is shown without rotating. |
 | `✓` | The last run finished normally. |
 | `✗` | You stopped the last run with Escape. |
+| `≈` | Typical recent delivery speed, not the last request’s TPS. |
 | `x̄` | The figure after it is an average (`x` with combining macron U+0304). |
 | `↯` | The average after it is throughput, wait included, rather than generation speed. |
 | `-` | Not known yet or not measurable (for example requests too short to rate). |
 
-### Averages
+### Typical speed and averages
 
-Averages are tracked per provider and model over settled requests on the current branch in chronological order, so they are restored on resume, `/reload`, and `/tree`. Each average uses the plain mean of the first 10 samples and then blends new samples with weight 0.1 so a single slow or fast request barely shifts it (see [Measurement](#measurement)). Parenthesised averages never include the request currently in flight.
+**Typical speed** (`≈`) is a weighted median of the last 10 eligible requests for each serving provider and model on this branch. It starts with the first such request. Only settled, non-burst requests marked `rateBasis: "sustained"` with a positive sustained rate qualify, including older marked records without a scope. Use positive finite `activeTps` when available, otherwise `tps`. Both visible and inclusive timing count.
+
+Each request gets `min(5000, max(0, generationMs − stallMs))` milliseconds of weight. This approximates time outside stalls, not the exact span retained by the active filter. Even a fractional remainder after subtracting recorded, rounded stalls counts. Zero weight takes no slot. Sort by speed and take the first speed reaching half the weight (the lower speed on a tie).
+
+This limits the influence of short buffered releases without rejecting genuine fast streams. A first reply or a window dominated by releases can still read high, and sustained speed changes can take several replies to appear. This measures client delivery, not server generation.
+
+Averages are tracked per provider and model over settled requests on the current branch in chronological order, so they are restored on resume, `/reload`, and `/tree`. Each average uses the plain mean of the first 10 samples and then blends new samples with weight 0.1 so a single slow or fast request barely shifts it (see [Measurement](#measurement)). Parenthesised references never include the request currently in flight.
 
 Only sustained rates feed the TPS average. Throughput (`↯`) is a separate fallback for buffered or otherwise unmeasurable replies. Once a normal average exists it takes precedence, even after later flushes.
 
-While a request is in flight, the readout shows the averages of the **serving model**: the selected model until the provider reports the physical model behind a virtual one. When working or idle, it shows the averages of the **current model**: the model you selected, or, when the branch's last request used that selection, the physical model that served it. Switching models updates the idle readout immediately.
+While a request is in flight, the readout shows the references of the **serving model**: the selected model until the provider reports the physical model behind a virtual one. When working or idle, it shows the references of the **current model**: the model you selected, or, when the branch's last request used that selection, the physical model that served it. Switching models updates the idle readout immediately.
 
 ### Colours
 
 The live TPS (number and `TPS` label) and live TTFT (`TTFT` label and time) are coloured according to `tps.mode` and `ttft.mode` (configurable globally or per model via `overrides`):
 
-- **`relative`** (default): compares the live figure against the serving model's average. TPS is `live / average` as a percentage; TTFT is `average / live` as a percentage so a faster-than-usual first token scores above 100%. By default 75 % or more uses the theme's `success` colour, 40 % or more `warning`, anything lower `error` (green, yellow, and red in most themes). A slow model running at its usual speed is therefore green.
+- **`relative`** (default): compares the live figure against the displayed reference before rounding. TPS is `live / reference` as a percentage (typical speed, otherwise sustained average); TTFT is `average / live` as a percentage so a faster-than-usual first token scores above 100%. By default 75 % or more uses the theme's `success` colour, 40 % or more `warning`, anything lower `error` (green, yellow, and red in most themes). Live speed includes pauses that the typical speed may filter out. A routinely pausing stream delivering 800 TPS against ≈1600 TPS scores 50% (warning), even if its sustained average is 800.
 - **`absolute`**: colours the raw value. By default, TPS is `error` below 30 tok/s, `warning` from 30, and `success` from 80; TTFT is `success` below 3 s, `warning` from 3 s, and `error` from 6 s.
 
-Relative mode falls back to absolute thresholds while a model has no average for that metric (its first request), and for TPS when its only average is throughput. A live `-` and a live TTFT during open hidden thinking use `baseColor`. When no run is active, threshold colours are not used: `✓` uses `success`, `✗` uses `error`, `↯` uses `burstColor`, separators use `separatorColor`, and everything else (averages included) uses `baseColor`.
+Relative mode falls back to absolute thresholds while a model has no average for that metric (its first request), and for TPS when its only average is throughput. A live `-` and a live TTFT during open hidden thinking use `baseColor`. When no run is active, threshold colours are not used: `✓` uses `success`, `✗` uses `error`, `↯` uses `burstColor`, separators use `separatorColor`, and everything else (references included) uses `baseColor`.
 
 ### Number formats
 
@@ -119,14 +127,14 @@ Read from `~/.pi/agent/pi-tps.json` (Pi's agent directory, `getAgentDir()`) at s
 | `persist` | boolean | `true` | Append a `pi-tps` session entry per run. When `false`, runs live only in memory, start empty each session, and do not follow `/tree` |
 | `calibration` | boolean | `true` | Learn per-model token ratios (see [Estimation and calibration](#estimation-and-calibration)). When `false`, live counts use unscaled estimates and the calibration directory is neither read nor written |
 | `separator` | non-empty string without control characters | `" \| "` | String drawn between fields |
-| `baseColor` | colour | `"dim"` | Colour of the spinner, averages, non-live labels, and other fields |
+| `baseColor` | colour | `"dim"` | Colour of the spinner, references, non-live labels, and other fields |
 | `separatorColor` | colour | `"borderMuted"` | Colour of the field separator |
 | `burstColor` | colour | `"mdLink"` | Colour of `↯` before an average throughput |
 | `animation.enabled` | boolean | `true` | Rotate the spinner; when `false`, the readout redraws only when a value changes |
 | `animation.intervalMs` | number `50`–`1000` | `100` | Refresh interval in ms while a run is active |
 | `animation.frames` | non-empty strings without control characters | braille spinner `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Spinner frames |
 | `tps.mode` | `"relative"` \| `"absolute"` | `"relative"` | How live TPS is coloured (see [Colours](#colours)) |
-| `tps.relative` | threshold list (% of model's average TPS) | `0→error, 40→warning, 75→success` | Bands for live TPS in relative mode |
+| `tps.relative` | threshold list (% of model's normal TPS reference) | `0→error, 40→warning, 75→success` | Bands for live TPS in relative mode |
 | `tps.absolute` | threshold list (tokens/s) | `0→error, 30→warning, 80→success` | Bands for live TPS in absolute mode, or when no TPS average exists |
 | `ttft.mode` | `"relative"` \| `"absolute"` | `"relative"` | How live TTFT is coloured |
 | `ttft.relative` | threshold list (average TTFT as % of live TTFT) | `0→error, 40→warning, 75→success` | Bands for live TTFT in relative mode |
@@ -180,7 +188,7 @@ All durations use a monotonic clock (`performance.now`).
 
 - **Run:** starts at the first `agent_start` after the previous run settled and ends at `agent_settled`. Runs in which no request was measured (for example only errors) are not recorded.
 - **Request scope:** measured from `before_provider_request` during an active agent turn to that turn's assistant `message_end`. Cache warming, compaction, and branch summaries run outside turns and are ignored, as are model calls made by tools after `message_end`. A repeat `before_provider_request` before streaming starts is treated as a retry and restarts the measurement; one arriving after deltas have started is ignored.
-- **Model identity:** starts under the selected model and switches to the model named in `message_start` (the physical model behind a virtual one), which then governs calibration, averages, and colour overrides. The record stores the serving model and, when different, the selected model as `requested`.
+- **Model identity:** starts under the selected model and switches to the model named in `message_start` (the physical model behind a virtual one), which then governs calibration, references, and colour overrides. The record stores the serving model and, when different, the selected model as `requested`.
 - **TTFT:** request start to the first non-empty text, thinking, or tool-call delta, or to `thinking_start` when that first delta is thinking and `thinking_start` arrived earlier. An empty thinking block does not end TTFT. Time to first visible text/tool call (`ttftTextMs`) is also recorded.
 - **Response headers:** `headersMs` measures from request start to the first HTTP success (2xx) or protocol switch (101) the provider reports. If an attempt is rate-limited and an internal retry succeeds, the time includes the retry delay. The field is absent when the transport does not report qualifying headers.
 - **Thinking phases:** open at `thinking_start` (or at a thinking delta when no start event came first) and close at `thinking_end`, at the next non-thinking event (`text_start`, `toolcall_start`, output delta), or at request end. *Thinking time* is the summed wall time of all thinking phases, silences included. Each record marks `thinking` as `none`, `hidden` (phases without deltas), or `streamed`.
@@ -196,8 +204,8 @@ The main rate measures **delivery at the client**, not server decode speed. Divi
 - **Usage:** prefer reported output, otherwise use calibrated estimates (`estimated: true`). For visible timing subtract positive reported reasoning. After observed but untimed thought without a positive breakdown, use raw visible estimates for speed only: hidden tokens cannot be assigned a duration. This does not reduce billed totals.
 - **Evidence:** visible output needs at least 5 batches in total, at least 50 ms from the end of the first to the end of the last, and 32 timed tokens or a full second. Require at least 4 gaps between consecutive visible arrivals of 0.25 ms or more, together covering at least half the span. Ignore gaps within the opening visible batch. This helps distinguish real 0.5 ms delivery from Pi processing a queue.
 - **Thinking evidence** ends at the last thinking delta, not block close. Require half the span in separated time and either a full second or 50 ms with 5 batches, 4 separated gaps and 32 raw estimated tokens. A wait of at least 0.25 ms from an explicit start to the first chunk contributes separated time, not a gap. A single summary arriving at its own start is insufficient.
-- **Live TPS** uses estimates over the last 5 s or since the selected origin, whichever is shorter. Prorate batches across the window edge by time since the previous endpoint. Check the burst guard against cumulative estimated output over the observed delivery span, not the trailing window. Silence counts, down to zero after 5 s without content; waiting alone never supplies evidence. During qualifying leading thinking use cumulative calibrated thought tokens over thinking time. An open hidden block shows no rate. A short reply can finish between ticks and still update the average.
-- **Cumulative TPS** (events only) uses the same positive increments, factors and eligibility before clipping. Count from the first visible batch's end, or from the first thought boundary for inclusive timing, to the snapshot including silence. For example, 200 timed tokens in 2 s followed by 6 s of silence give 0 rolling and 25 cumulative TPS. Settlement stops at the last delta (100 TPS with matching usage). Neither live figure enters history. Model averages and relative colours compare across both scopes, not just like-for-like answers.
+- **Live TPS** uses estimates over the last 5 s or since the selected origin, whichever is shorter. Prorate batches across the window edge by time since the previous endpoint. Check the burst guard against cumulative estimated output over the observed delivery span, not the trailing window. Silence counts, down to zero after 5 s without content; waiting alone never supplies evidence. During qualifying leading thinking use cumulative calibrated thought tokens over thinking time. An open hidden block shows no rate. A short reply can finish between ticks and still update the reference.
+- **Cumulative TPS** (events only) uses the same positive increments, factors and eligibility before clipping. Count from the first visible batch's end, or from the first thought boundary for inclusive timing, to the snapshot including silence. For example, 200 timed tokens in 2 s followed by 6 s of silence give 0 rolling and 25 cumulative TPS. Settlement stops at the last delta (100 TPS with matching usage). Neither live figure enters history. Model references and relative colours compare across both scopes, not just like-for-like answers.
 - **Summaries** (`⠿Σ`): Responses summary text deltas or summary part additions/closures, or nonempty first-choice `reasoning.summary` details on Chat Completions, switch timing to visible-only. For Claude 4/5 on Anthropic Messages, enabled/adaptive thinking with `display: summarized` plus actual thinking text triggers the same rule. That is a client inference, not a server guarantee. Relays may omit or change flags. Unlabelled chunks still use the timing test. Pi cannot perfectly distinguish overlapping calls to the same route.
 
   Summary time and TTFT remain observable, not reasoning speed. Positive reasoning usage counts toward billing; without it thinking tokens stay unknown, reported output remains in the residual total (not necessarily all visible) and visible speed, including `outputTps`, uses raw visible estimates. Without reported output only visible tokens are estimated. Late evidence changes future snapshots, not those already emitted.
@@ -207,7 +215,7 @@ The main rate measures **delivery at the client**, not server decode speed. Divi
 ### Diagnostics and aggregation
 
 - `endToEndTps` reports request throughput for any positive output and duration, including partial requests. `stallRatio` divides actual stall time by positive sustained time. `outputTps` and `thinkingTps` remain phase diagnostics requiring a second of their respective spans.
-- `activeTps` is a separate estimate, available only alongside a normal rate with at least 1 s of retained time. For visible delivery, remove stalls and each phase-opening or recovery batch plus its backlog window. For timed thinking, keep the initial answer and remove only stalls and their recovery batches and windows. Deduct the corresponding visible token share; without a breakdown on inclusive delivery, cap the deduction by the recovery estimate. The filter never changes the footer. For example, 400 timed tokens in 1 s then 300 in 5 s give 116.7 sustained TPS but about 60 active TPS.
+- `activeTps` is a separate estimate, available only alongside a normal rate with at least 1 s of retained time. For visible delivery, remove stalls and each phase-opening or recovery batch plus its backlog window. For timed thinking, keep the initial answer and remove only stalls and their recovery batches and windows. Deduct the corresponding visible token share; without a breakdown on inclusive delivery, cap the deduction by the recovery estimate. Only the historical `≈` reference uses this active estimate. Live and cumulative speed, settled `tps`, its average and percentiles still include stalls. For example, 400 timed tokens in 1 s then 300 in 5 s give 116.7 sustained TPS but about 60 active TPS.
 - Each window starts at the opening batch's end and lasts 300 ms, extendable in 100 ms steps to 1.5 s. With a second of prior retained delivery, extend to the last 300 ms slice exceeding 2.5 times that pace. Otherwise look for the largest drop exceeding 2.5× with at least 600 ms of subsequent output. Only the first 3 s can affect this decision. A real initial acceleration can look like backlog.
 
 - **Averages:** computed per `<provider>/<model>` over settled requests on the branch, replayed oldest first:
@@ -266,10 +274,10 @@ With `"calibration": false` in the [configuration](#configuration), nothing is l
 - A provider may omit early thinking, stream only a summary or send a placeholder for redacted reasoning. A streamed placeholder without a breakdown can be indistinguishable from real thought. Waiting inside thinking cannot be separated from a network outage.
 - With untimed thinking, live visible speed uses raw estimates even if a model ratio exists. This can bias relative colours until usage permits a better settled rate. Live token totals still use calibration.
 - Network buffering, client load and scheduler yields can mimic streaming. A startup flush spanning multiple batches can inflate both live and settled TPS; the client cannot reconstruct missing server timestamps. Frequent gaps of 500 ms or more count as stalls but do not prevent measurement by themselves. A sustained sample can exist without an active one.
-- Relative colours compare a request against the model's own average rather than an absolute speed target; set `mode` to `"absolute"` globally or per model to colour by raw speed.
-- Averages are computed from the current branch only; a new session starts without averages even if the model was used in other sessions.
+- Relative colours compare a request against the model's own reference rather than an absolute speed target; set `mode` to `"absolute"` globally or per model to colour by raw speed.
+- References are computed from the current branch only; a new session starts without history even if the model was used in other sessions.
 - `x̄` uses a combining macron (`U+0304`), which `pi-tui` counts as one column; some terminal fonts render the macron slightly off-centre.
-- `↑`, `↓`, and `◎` are East Asian ambiguous-width characters; terminals configured to render them double-wide will misalign the footer because `pi-tui` counts them as one column.
+- `≈`, `↑`, `↓`, and `◎` are East Asian ambiguous-width characters; terminals configured to render them double-wide will misalign the footer because `pi-tui` counts them as one column.
 - Cross-session calibration requires filesystem hard links (supported on all standard local filesystems); without them, calibration stays in memory per session after one warning.
 
 - A model call made by another extension between a turn's `before_provider_request` and the start of its stream is treated as a retry.
@@ -305,11 +313,13 @@ Other extensions can subscribe with `pi.events.on(channel, handler)`. TypeScript
 
 `StatusSnapshot` is one of:
 
-- `{ phase: "waiting" | "streaming", provider, model, request, elapsedMs, ttftMs?, liveTps?, cumulativeTps?, rateScope, reasoningSummary?, outputTokens, thinkingTokens?, thinkingMs?, thinking, average, stats? }` for the request in flight: `provider` and `model` name the serving model, `ttftMs` is absent until content arrives, `thinking` is `none`, `hidden`, or `streamed`, and `average` holds the serving model's averages excluding this request.
-- `{ phase: "working", elapsedMs, requests, outputTokens, average, stats? }` between requests of a run, with the current model's averages.
-- `{ phase: "idle", average, stats?, session? }` when no run is active, with the current model's averages and (when the branch has recorded runs) `session`: `{ runs, elapsedMs, requests, inputTokens, cacheReadTokens, cacheWriteTokens, visibleOutputTokens, thinkingTokens, cost?, lastAborted }` (`inputTokens` excludes cache reads and writes, matching the records; `lastAborted` is the outcome of the last run).
+- `{ phase: "waiting" | "streaming", provider, model, request, elapsedMs, ttftMs?, liveTps?, cumulativeTps?, rateScope, reasoningSummary?, outputTokens, thinkingTokens?, thinkingMs?, thinking, stableTps?, average, stats? }` for the request in flight: `provider` and `model` name the serving model, `ttftMs` is absent until content arrives, `thinking` is `none`, `hidden`, or `streamed`, and `average` holds the serving model's averages excluding this request.
+- `{ phase: "working", elapsedMs, requests, outputTokens, stableTps?, average, stats? }` between requests of a run, with the current model's averages.
+- `{ phase: "idle", stableTps?, average, stats?, session? }` when no run is active, with the current model's averages and (when the branch has recorded runs) `session`: `{ runs, elapsedMs, requests, inputTokens, cacheReadTokens, cacheWriteTokens, visibleOutputTokens, thinkingTokens, cost?, lastAborted }` (`inputTokens` excludes cache reads and writes, matching the records; `lastAborted` is the outcome of the last run).
 
-In all variants, `average` is `{ tps?, burstTps?, ttftMs? }`, with each field present once the model has a sample of it. `burstTps` averages `throughputTps`, so it also appears for models without any burst.
+In all variants, optional `stableTps` is the [typical speed](#typical-speed-and-averages) for the same model as `average`, excluding the in-flight request. It is absent until the first positive-weight sample and rebuilt from version-2 records, not written to them. It changes neither `average` nor `stats`.
+
+`average` is `{ tps?, burstTps?, ttftMs? }`, with each field present once the model has a sample of it. `burstTps` averages `throughputTps`, so it also appears for models without any burst.
 
 `stats` appears once this model has a settlement. It contains `{ settled, rated, coverage?, tps?, ttftMs? }`. On the current branch, `settled` counts new-basis settlements (including bursts and tiny replies), `rated` those with a positive sustained rate, and `coverage` is their ratio when the denominator is positive. Each nonempty distribution is `{ p10, p50, p95 }` of raw positive samples, nearest rank (`ceil(p × count)`, one-based), before smoothing. Errors and aborts are excluded. Samples are not written as arrays to the session.
 
@@ -320,7 +330,7 @@ In all variants, `average` is `{ tps?, burstTps?, ttftMs? }`, with each field pr
 - Rates and diagnostics: `tps?`, `activeTps?`, `endToEndTps?`, `stallRatio?`, `outputTps?`, `thinkingTps?`, `throughputTps?`. See [Sustained TPS](#sustained-tps).
 - Tokens, stalls, and cost: `thinkingTokens?`, `thinking` (`none` | `hidden` | `streamed`), `estimated` (no reported `usage.output`; streamed thinking without a positive `reasoningTokens` also has estimated `thinkingTokens`), `inputTokens`, `outputTokens` (including thinking), `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens?`, `deltaCount`, `stallCount`, `stallMs`, `cost?`.
 
-Version-2 entries without the sustained marker still contribute totals and settled TTFT, including its distribution. They contribute neither speed series nor coverage. No history rewrite is needed. Session entries with another `version` or another `customType` (such as `"tps"` from other extensions) are ignored.
+Version-2 entries without the sustained marker still contribute totals and settled TTFT, including its distribution. They contribute no speed samples or coverage. No history rewrite is needed. Session entries with another `version` or another `customType` (such as `"tps"` from other extensions) are ignored.
 
 ## License
 

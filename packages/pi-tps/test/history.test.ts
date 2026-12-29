@@ -19,17 +19,24 @@ describe("telemetry history", () => {
 		pi.provider.respond(measurable(), measurable());
 		await pi.prompt("first");
 		const firstRunEnd = pi.entries().findLast((entry) => entry.type === "custom" && entry.customType === ENTRY_TYPE);
+		const firstSpeed = requestSnapshot(pi)?.stableTps;
+		expect(firstSpeed).toBeGreaterThan(0);
 		await pi.prompt("second");
+		const speed = requestSnapshot(pi)?.stableTps;
+		await pi.session.reload();
+		expect(requestSnapshot(pi)?.stableTps).toBe(speed);
 
 		pi = await pi.reopen();
 		const resumed = requestSnapshot(pi);
 		expect(resumed?.phase).toBe("idle");
 		expect(resumed?.phase === "idle" && resumed.session?.runs).toBe(2);
+		expect(resumed?.stableTps).toBe(speed);
 		expect(resumed?.average.tps).toBeGreaterThan(0);
 
 		if (firstRunEnd === undefined) throw new Error("the first run left no pi-tps entry");
 		await pi.session.navigateTree(firstRunEnd.id);
 		const branched = requestSnapshot(pi);
+		expect(branched?.stableTps).toBe(firstSpeed);
 		expect(branched?.phase === "idle" && branched.session?.runs).toBe(1);
 	});
 

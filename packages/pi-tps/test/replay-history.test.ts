@@ -9,7 +9,15 @@ it("retains historical billing and latency but never imports an old speed or fal
 	const seed = await r.one({ ...answer(series(1, 150, 0, 10)), cost: 0.5 });
 	const run = runRecords(r.pi)[0];
 	if (!run) throw Error("No recorded run");
-	const old = { ...seed, model: "legacy", rateScope: undefined, rateBasis: undefined, ttftMs: 300, outputTokens: 100 };
+	const old = {
+		...seed,
+		model: "legacy",
+		generationMs: 5000,
+		rateScope: undefined,
+		rateBasis: undefined,
+		ttftMs: 300,
+		outputTokens: 100,
+	};
 	const key = r.pi.session.sessionManager.appendCustomEntry(ENTRY_TYPE, {
 		...run,
 		requests: [
@@ -21,7 +29,7 @@ it("retains historical billing and latency but never imports an old speed or fal
 	r.pi.session.sessionManager.appendCustomEntry(ENTRY_TYPE, {
 		...run,
 		requests: [
-			{ ...seed, rateBasis: undefined, tps: 888, ttftMs: 750 },
+			{ ...seed, generationMs: 5000, rateBasis: undefined, tps: 888, ttftMs: 750 },
 			{ ...seed, rateBasis: undefined, throughputTps: 999 },
 		],
 	});
@@ -29,6 +37,7 @@ it("retains historical billing and latency but never imports an old speed or fal
 	expect(fresh).toMatchObject({ rateBasis: "sustained", activeTps: 100 });
 	await r.reopen();
 	expect(requestSnapshot(r.pi)).toMatchObject({
+		stableTps: 100,
 		average: { tps: 100, ttftMs: 287.5 },
 		stats: { settled: 2, rated: 1 },
 		session: { requests: 7, cost: 3, visibleOutputTokens: 540 },
@@ -37,6 +46,7 @@ it("retains historical billing and latency but never imports an old speed or fal
 	await r.pi.session.navigateTree(key);
 	const legacy = requestSnapshot(r.pi);
 	expect(legacy?.stats).toEqual({ settled: 0, rated: 0, ttftMs: { p10: 300, p50: 300, p95: 300 } });
+	expect(legacy).not.toHaveProperty("stableTps");
 	expect(legacy?.average).toEqual({ ttftMs: 300 });
 });
 
@@ -55,6 +65,7 @@ it("publishes immutable raw distributions including tail delays while the readou
 		tps: { p10: 100, p50: 100, p95: 2000 },
 		ttftMs: { p10: 100, p50: 100, p95: 10000 },
 	});
+	expect(snapshot?.stableTps).toBe(100);
 	expect(snapshot?.average.tps).toBeCloseTo(144);
 	expect(first?.stats).toMatchObject({ settled: 1, rated: 1, tps: { p95: 100 } });
 	expect(first?.average.tps).toBe(100);
@@ -63,10 +74,56 @@ it("publishes immutable raw distributions including tail delays while the readou
 	expect(requestSnapshot(r.pi)?.stats).toMatchObject({ settled: 22, rated: 20, coverage: 20 / 22 });
 	expect(persistedRuns(r.pi)).toEqual([]);
 	await r.pi.session.setModel(r.pi.provider.models[1]);
+	expect(requestSnapshot(r.pi)).not.toHaveProperty("stableTps");
 	expect(requestSnapshot(r.pi)?.stats).toBeUndefined();
 	await r.reopen();
+	expect(requestSnapshot(r.pi)).not.toHaveProperty("stableTps");
 	expect(requestSnapshot(r.pi)?.stats).toBeUndefined();
 });
+
+// telemetry-history: Typical speed on status snapshots.
+it("rebuilds the serving model's window under a virtual selection, including older marked records", async () => {
+	const r = await replay();
+	const first = await r.one({ ...answer(series(21, 100, 100, 8)), serving: { provider: "a/b", model: "actual" } });
+	expect(requestSnapshot(r.pi)?.stableTps).toBe(80);
+	const run = runRecords(r.pi)[0];
+	if (!run) throw Error("Missing stored run");
+	expect(run.version).toBe(2);
+	expect(persistedRuns(r.pi)).toEqual([run]);
+	expect(JSON.stringify(run)).not.toContain("stableTps");
+	const branch = r.pi.session.sessionManager.appendCustomEntry(ENTRY_TYPE, {
+		...run,
+		requests: [{ ...first, generationMs: 4000, rateScope: undefined, activeTps: undefined, tps: 70 }],
+	});
+	await r.one({ ...answer(series(11, 100, 100, 12)), serving: { provider: "a", model: "b/actual" } });
+	expect(requestSnapshot(r.pi)?.stableTps).toBe(120);
+	await r.reopen();
+	expect(requestSnapshot(r.pi)?.stableTps).toBe(120);
+	await r.pi.session.navigateTree(branch);
+	expect(requestSnapshot(r.pi)?.stableTps).toBe(70);
+});
+
+// telemetry-history: Typical speed on status snapshots.
+it.each([{ weights: [1000.1, 1000.1, 1000.1, 1000.1, 1000.1] }, { weights: [1000.1, 1000.1, 5000] }])(
+	"keeps the lower median across permutations of equal fractional weights: $weights",
+	async ({ weights }) => {
+		const r = await replay();
+		const seed = await r.one(answer(series(2, 100, 10)));
+		const run = runRecords(r.pi)[0];
+		if (!run) throw Error("Missing stored run");
+		r.pi.session.sessionManager.appendCustomEntry(ENTRY_TYPE, {
+			...run,
+			requests: [...weights, ...weights.toReversed()].map((generationMs, i) => ({
+				...seed,
+				generationMs,
+				tps: i < weights.length ? 80 : 2000,
+				activeTps: undefined,
+			})),
+		});
+		await r.reopen();
+		expect(requestSnapshot(r.pi)?.stableTps).toBe(80);
+	},
+);
 
 // tps-readout: fallback isolation, normal precedence and between-tick settlement.
 it("uses the separate throughput series until a short sustained sample settles", async () => {

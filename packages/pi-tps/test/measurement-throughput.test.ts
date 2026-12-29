@@ -41,7 +41,7 @@ describe("throughput of requests without a rate", () => {
 
 		await pi.prompt("steady");
 		expect(requestRecords(pi)[2]?.throughputTps).toBeUndefined();
-		expect(footer(pi)).toMatch(/^✓ x̄\d/);
+		expect(footer(pi)).toMatch(/^✓ ≈\d/);
 	});
 
 	// request-measurement: Requests without a rate report throughput.
