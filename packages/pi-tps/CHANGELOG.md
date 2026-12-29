@@ -1,5 +1,14 @@
 # @zeroclover/pi-tps
 
+## 0.6.0
+
+### Minor Changes
+
+- Live counts use a GPT tokenizer for recognized GPT models, Codex routes and identifiable OpenAI endpoints. The matching vocabulary loads on demand.
+- Other models learn separate estimates for prose, CJK text and code. Calibration starts fresh after the upgrade; session history is preserved. Restart all Pi sessions together to avoid mixing calibration formats.
+- The footer marks identified reasoning summaries with `⠿Σ` and measures visible delivery instead of treating a summary as a stream of reasoning tokens.
+- Event subscribers can read `cumulativeTps` alongside the rolling speed, plus `rateScope` and `reasoningSummary`. The footer still shows just the rolling speed and its historical reference.
+
 ## 0.5.0
 
 ### Minor Changes

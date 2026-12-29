@@ -88,6 +88,10 @@
   dir: packages/pi-tps
   intents:
     - warm-hounds-sing
+"@zeroclover/pi-tps@0.6.0":
+  dir: packages/pi-tps
+  intents:
+    - ancient-jeans-complain
 "@zeroclover/pi-web-access@0.1.0":
   dir: packages/pi-web-access
   intents:
