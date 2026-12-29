@@ -21,7 +21,12 @@ interface Smoothed {
 	value: number;
 	samples: number;
 }
+interface SpeedSample {
+	speed: number;
+	weight: number;
+}
 interface ModelStats {
+	recent: SpeedSample[];
 	tps?: Smoothed;
 	burstTps?: Smoothed;
 	ttftMs?: Smoothed;
@@ -30,6 +35,9 @@ interface ModelStats {
 	delays: number[];
 	view: ModelSummary;
 }
+
+// Both parts can contain slashes on custom routes.
+const modelKey = (provider: string, model: string): string => JSON.stringify([provider, model]);
 
 const visibleOutput = (record: RequestRecord): number =>
 	Math.max(0, record.outputTokens - (record.thinkingTokens ?? 0));
@@ -50,6 +58,37 @@ function addSample(stats: ModelStats, metric: keyof Averages, value: number | un
 	const next = smooth(stats[metric], value);
 	stats[metric] = next;
 	stats.view.average[metric] = next.value;
+}
+
+/** Weight brief deliveries lightly without declaring genuine fast streams to be bursts. */
+function updateTypicalSpeed(model: ModelStats, record: RequestRecord, rate: number): void {
+	const weight = Math.min(5000, record.generationMs - record.stallMs);
+	if (weight <= 0 || rate <= 0 || !Number.isFinite(rate)) return;
+	const { activeTps } = record;
+	const speed = activeTps !== undefined && activeTps > 0 && Number.isFinite(activeTps) ? activeTps : rate;
+	const { recent } = model;
+	recent.push({ speed, weight });
+	if (recent.length > 10) recent.shift();
+
+	// Keep eviction chronological. At an exact split the lower observed speed wins.
+	const sorted = [...recent].sort((a, b) => a.speed - b.speed);
+	// Track weight below the split minus weight above it. Neumaier summation keeps
+	// fractional ties from flipping with addition order, without a cutoff for tiny samples.
+	let balance = 0,
+		correction = 0;
+	const add = (delta: number) => {
+		const sum = balance + delta;
+		correction += Math.abs(balance) >= Math.abs(delta) ? balance - sum + delta : delta - sum + balance;
+		balance = sum;
+	};
+	for (const sample of sorted) add(-sample.weight);
+	for (const sample of sorted) {
+		add(2 * sample.weight);
+		if (balance + correction >= 0) {
+			model.view.stableTps = sample.speed;
+			return;
+		}
+	}
 }
 
 /** Sorted raw samples are branch-local; never scan the session or sort on a live tick. */
@@ -90,10 +129,10 @@ export class BranchHistory {
 	foldRequest(record: RequestRecord): void {
 		this.last = record;
 		if (record.outcome !== "settled") return;
-		const key = `${record.provider}/${record.model}`;
+		const key = modelKey(record.provider, record.model);
 		let model = this.models.get(key);
 		if (!model) {
-			model = { settled: 0, speeds: [], delays: [], view: { average: {} } };
+			model = { settled: 0, recent: [], speeds: [], delays: [], view: { average: {} } };
 			this.models.set(key, model);
 		}
 		const marked = record.rateBasis === "sustained";
@@ -104,6 +143,7 @@ export class BranchHistory {
 		const { settled } = model,
 			rated = model.speeds.length;
 		model.view = {
+			...model.view,
 			average: { ...model.view.average },
 			stats: {
 				settled,
@@ -115,8 +155,10 @@ export class BranchHistory {
 		};
 		addSample(model, "ttftMs", record.ttftMs);
 		if (marked) {
-			if (rate !== undefined) addSample(model, "tps", rate);
-			else addSample(model, "burstTps", record.throughputTps);
+			if (rate !== undefined) {
+				addSample(model, "tps", rate);
+				updateTypicalSpeed(model, record, rate);
+			} else addSample(model, "burstTps", record.throughputTps);
 		}
 		// These nested values are shared across ticks and event-bus subscribers.
 		Object.freeze(model.view.average);
@@ -153,7 +195,7 @@ export class BranchHistory {
 	}
 
 	summaryOf(provider: string, model: string): ModelSummary {
-		const view = this.models.get(`${provider}/${model}`)?.view;
+		const view = this.models.get(modelKey(provider, model))?.view;
 		return view ?? { average: {} };
 	}
 

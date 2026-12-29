@@ -179,8 +179,8 @@ it("keeps the sole rolling field and reference, publishes while hidden and repla
 	};
 	await r.one(trace);
 	const lines = plainStatus(r.pi.ui, "pi-tps").filter((l) => l.includes("⠿Σ4.0s"));
-	expect(lines.some((l) => l.includes("- ("))).toBe(true);
-	expect(lines.some((l) => l.includes("100.0 (") && l.split(" TPS").length === 2)).toBe(true);
+	expect(lines.some((l) => l.includes("- (≈"))).toBe(true);
+	expect(lines.some((l) => l.includes("100.0 (≈") && l.split(" TPS").length === 2)).toBe(true);
 	await r.pi.prompt("/tps");
 	const rec = await r.one({ ...trace, tickAt: [] });
 	expect(r.checkpoints.at(-1)).toMatchObject({
