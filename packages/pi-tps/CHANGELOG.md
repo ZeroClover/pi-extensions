@@ -1,5 +1,11 @@
 # @zeroclover/pi-tps
 
+## 0.7.0
+
+### Minor Changes
+
+- Shows typical recent delivery speed (≈) in the footer and uses it for relative TPS colours to reduce the influence of short buffered replies. Adds optional stableTps to status snapshots without changing live rates, averaging rules or stored records. Keeps model histories separate when provider or model names contain slashes.
+
 ## 0.6.0
 
 ### Minor Changes

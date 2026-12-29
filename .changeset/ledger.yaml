@@ -92,6 +92,10 @@
   dir: packages/pi-tps
   intents:
     - ancient-jeans-complain
+"@zeroclover/pi-tps@0.7.0":
+  dir: packages/pi-tps
+  intents:
+    - neat-cooks-travel
 "@zeroclover/pi-web-access@0.1.0":
   dir: packages/pi-web-access
   intents:
