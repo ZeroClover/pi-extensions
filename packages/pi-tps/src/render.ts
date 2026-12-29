@@ -122,7 +122,9 @@ export function renderSnapshot(
 
 		const fields = [tpsField, ttftField];
 		if (snapshot.ttftMs !== undefined) fields.push(base(`↓${formatTokens(snapshot.outputTokens)}`));
-		if (snapshot.thinking !== "none") {
+		if (snapshot.reasoningSummary)
+			fields.push(base("⠿Σ" + (snapshot.thinkingMs === undefined ? "" : formatDuration(snapshot.thinkingMs))));
+		else if (snapshot.thinking !== "none") {
 			const dur = formatDuration(snapshot.thinkingMs ?? 0);
 			fields.push(
 				base(

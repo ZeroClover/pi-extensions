@@ -25,6 +25,13 @@ export type Block =
 	| { kind: "text" | "thinking"; chunks: Chunk[]; start?: number; end?: number }
 	| { kind: "tool"; name: string; args: JsonObject; chunks: Chunk[] };
 export interface Trace {
+	serving?: { provider?: string; model: string; api?: string };
+	responseModel?: string;
+	display?: { type: string; display: string };
+	raw?: { at?: number; data: unknown; model?: string }[];
+	aborted?: boolean;
+	tickAt?: number[];
+	parallel?: [number, number, string][];
 	blocks: Block[];
 	output: number;
 	reasoning?: number;
@@ -43,9 +50,9 @@ export function answer(chunks: Chunk[], output = chunks.reduce((n, [, s]) => n +
 const id = "replay";
 /** Only performance.now is virtual. Real timers and subprocesses still run normally.
  * Pi's bash duration uses this clock too: no shell timeout here; measure real waits separately. */
-export async function replay(config: Record<string, unknown> = {}, retry = false) {
+export async function replay(config: Record<string, unknown> = {}, retry = false, routes = false) {
 	let pi = await startPi({
-		extensions: ["pi-tps"],
+		extensions: routes ? ["pi-tps", "pi-tps/test/routes.ts"] : ["pi-tps"],
 		session: { file: true },
 		settings: { compaction: { enabled: false }, retry: { enabled: retry, baseDelayMs: 1, maxRetries: 1 } },
 		agentFiles: { "pi-tps.json": { calibration: false, ...config } },
@@ -65,6 +72,7 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 	let seen: Chunk[] = [],
 		origin = 0,
 		failure: unknown;
+	let started = false;
 	const stream = (m: Model<string>, context: TranscriptContext, options?: SimpleStreamOptions) => {
 		const out = createAssistantMessageEventStream();
 		const trace = queue.shift();
@@ -81,9 +89,10 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 		};
 		const msg: AssistantMessage = {
 			role: "assistant",
-			api: id,
-			provider: id,
-			model: m.id,
+			api: trace?.serving?.api ?? id,
+			provider: trace?.serving?.provider ?? id,
+			model: trace?.serving?.model ?? m.id,
+			...(trace?.responseModel ? { responseModel: trace.responseModel } : {}),
 			content: [],
 			usage,
 			timestamp: Date.now(),
@@ -97,6 +106,16 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 				seen = [];
 				const expected: Chunk[] = [];
 				const checks = [...(trace.checkpoints ?? [])];
+				const raw = async (time?: number) => {
+					for (const event of trace.raw ?? [])
+						if (event.at === time)
+							await options?.onProviderStreamEvent?.(event.data, {
+								...m,
+								api: msg.api,
+								provider: msg.provider,
+								id: event.model ?? msg.model,
+							});
+				};
 				const advance = async (at: number) => {
 					if (origin + at === clock) return;
 					expect(origin + at).toBeGreaterThan(clock);
@@ -107,12 +126,17 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 						clock = origin + checks[0];
 						checks.shift();
 						checkpoints.push(requestSnapshot(pi));
+						if (trace.tickAt?.includes(clock - origin)) await new Promise((resolve) => setTimeout(resolve, 160));
 					}
 					clock = origin + at;
+					await raw(at);
 				};
-				await options?.onPayload?.({ model: m.id, messages: context.messages }, m);
+				await options?.onPayload?.({ model: m.id, messages: context.messages, thinking: trace.display }, m);
 				await options?.onResponse?.({ status: 200, headers: {} }, m);
+				await raw();
+				started = false;
 				out.push({ type: "start", partial: partial() });
+				if (trace.serving) while (!started && !options?.signal?.aborted) await setImmediate();
 				for (const block of trace.blocks) {
 					const index = msg.content.length;
 					const start = block.kind === "tool" ? undefined : block.start;
@@ -146,10 +170,37 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 					else if (content.type === "thinking")
 						out.push({ type: "thinking_end", contentIndex: index, content: content.thinking, partial: partial() });
 				}
+				if (trace.parallel) {
+					const offset = msg.content.length;
+					const calls = [0, 1].map((i) => ({
+						type: "toolCall" as const,
+						id: "parallel-" + i,
+						name: "unavailable",
+						arguments: {},
+					}));
+					for (const [at, i, delta] of trace.parallel) {
+						await advance(at);
+						const contentIndex = offset + i;
+						const call = calls[i];
+						if (!call) throw Error("Bad index");
+						if (!msg.content[contentIndex]) {
+							msg.content.push(call);
+							out.push({ type: "toolcall_start", contentIndex, partial: partial() });
+						}
+						expected.push([at, delta]);
+						out.push({ type: "toolcall_delta", contentIndex, delta, partial: partial() });
+					}
+					for (const [i, toolCall] of calls.entries())
+						out.push({ type: "toolcall_end", contentIndex: offset + i, toolCall, partial: partial() });
+					msg.stopReason = "toolUse";
+				}
 				if (trace.end !== undefined) await advance(trace.end);
 				await setImmediate();
 				expect(seen).toEqual(expected);
-				if (trace.error) {
+				if (trace.aborted) {
+					msg.stopReason = "aborted";
+					out.push({ type: "error", reason: "aborted", error: msg });
+				} else if (trace.error) {
 					msg.stopReason = "error";
 					msg.errorMessage = trace.error;
 					out.push({ type: "error", reason: "error", error: msg });
@@ -166,6 +217,7 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 		return out;
 	};
 	async function register(session: Pi) {
+		if (routes) await session.session.modelRuntime.refresh({ providers: ["routes"], allowNetwork: false });
 		session.session.modelRuntime.registerNativeProvider(
 			createProvider({
 				id,
@@ -178,6 +230,7 @@ export async function replay(config: Record<string, unknown> = {}, retry = false
 		await session.session.modelRuntime.refresh({ providers: [id], allowNetwork: false });
 		await session.session.setModel(model);
 		session.session.subscribe((e) => {
+			if (e.type === "message_start" && e.message.role === "assistant") started = true;
 			if (e.type === "message_update") {
 				const event = e.assistantMessageEvent;
 				if ("delta" in event) seen.push([clock - origin, event.delta]);

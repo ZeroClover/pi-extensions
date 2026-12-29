@@ -14,7 +14,7 @@ The readout SHALL be written through `ctx.ui.setStatus` under a single key so th
 - **THEN** both texts appear on the footer line and neither is overwritten
 
 ### Requirement: Readout phases
-The footer SHALL show idle outside a run, working between requests without live speed, waiting before thinking or content, and streaming during thinking or delivery. Waiting and streaming show the request number from the second request on. Streaming SHALL show measurable live sustained TPS including streamed thinking. Normal averages and relative speed colours SHALL use sustained samples. Use `↯` only in the absence of a normal average. No extra fields or commands appear.
+The footer SHALL show idle outside a run, working between requests without live speed, waiting before thinking or content, and streaming during thinking or delivery. Waiting and streaming show the request number from the second request on. Streaming SHALL show measurable live sustained TPS including qualifying non-summary thinking. Normal averages and relative speed colours SHALL use sustained samples. Use `↯` only in the absence of a normal average. No extra fields or commands appear.
 
 #### Scenario: Waiting
 - **WHEN** a request has been sent, no delta has arrived and the model averages 52.3 tok/s and 1.1 s
@@ -25,7 +25,7 @@ The footer SHALL show idle outside a run, working between requests without live 
 - **THEN** the readout shows `⠙ 48.6 (x̄52.3) TPS | TTFT 1.2s (x̄1.1s) | ↓1.2K | ⠿1.9K 4.0s | 2➤`
 
 #### Scenario: Streaming a thinking summary
-- **WHEN** a thinking phase has streamed summary chunks for 4 s and the model's thinking ratio is known
+- **WHEN** a thinking phase has streamed unlabelled chunks for 4 s and the model's thinking ratio is known
 - **THEN** the readout shows a TPS figure, `↓0` and `⠿1.9K 4.0s`, the thinking count being the calibrated estimate
 
 #### Scenario: Working between requests
@@ -111,7 +111,7 @@ Every field SHALL use one fixed notation, the same in every state, and the READM
 | Average TTFT alone | `TTFT x̄1.1s` |
 | Input tokens, cache folded in, and the cache-read share | `↑6.2K ◎92%`; `◎` part omitted without cache reads |
 | Visible output tokens | `↓1.4K` |
-| Thinking | `⠿1.9K 4.0s` (count and time), `⠿4.0s` (time only, hidden thinking), `⠿2.1K` (session total) |
+| Thinking | `⠿1.9K 4.0s` (count and time), `⠿4.0s` (time only, hidden thinking), `⠿Σ4.0s` (confirmed summary, `⠿Σ` without a duration), `⠿2.1K` (session total) |
 | Requests | `2➤` |
 | Elapsed time of the active run | `run 12.3s` |
 | Runs and total run time of the session | `3 runs in 4m 12s`, `1 run in 18.4s` |
@@ -255,3 +255,14 @@ Averages, a live figure shown as `-`, a live TTFT while a thinking phase without
 #### Scenario: Value below the lowest threshold
 - **WHEN** the lowest threshold minimum is 10 and the coloured value is 4
 - **THEN** the live figure uses the base colour
+
+### Requirement: Compact summary indication
+For confirmed reasoning summaries the streaming footer SHALL replace the thinking count with the compact label `⠿Σ` followed by the normally formatted thinking duration when available. Keep the sole live speed field and its historical reference; show no cumulative field. During summary-only delivery use the existing missing-speed notation. This is a scope indicator, not a calibration marker.
+
+#### Scenario: Summary to visible answer
+- **WHEN** a confirmed summary spans 4 seconds before a measurable answer
+- **THEN** the streaming footer shows `⠿Σ4.0s` and no live TPS value until visible evidence qualifies; the answer shows its rolling speed with that label and no extra speed field
+
+#### Scenario: Normal answer
+- **WHEN** ordinary reasoning qualifies and live and cumulative rates are present
+- **THEN** only the existing live and historical speed figures appear, with standard thinking notation

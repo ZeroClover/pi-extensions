@@ -9,7 +9,7 @@ it("retains historical billing and latency but never imports an old speed or fal
 	const seed = await r.one({ ...answer(series(1, 150, 0, 10)), cost: 0.5 });
 	const run = runRecords(r.pi)[0];
 	if (!run) throw Error("No recorded run");
-	const old = { ...seed, model: "legacy", rateBasis: undefined, ttftMs: 300, outputTokens: 100 };
+	const old = { ...seed, model: "legacy", rateScope: undefined, rateBasis: undefined, ttftMs: 300, outputTokens: 100 };
 	const key = r.pi.session.sessionManager.appendCustomEntry(ENTRY_TYPE, {
 		...run,
 		requests: [

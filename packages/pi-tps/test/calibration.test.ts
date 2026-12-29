@@ -88,7 +88,7 @@ describe("calibration", () => {
 		} finally {
 			await rm(barrierDir, { recursive: true, force: true });
 		}
-		expect((await newestOutputRatio(agentDir, KEY))?.samples).toBe(2 * count);
+		for (const slot of ["code", "prose"]) expect((await newestOutputRatio(agentDir, KEY, slot))?.samples).toBe(count);
 	});
 
 	// token-estimation: Calibration can be disabled.

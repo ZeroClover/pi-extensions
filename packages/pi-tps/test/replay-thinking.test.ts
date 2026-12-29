@@ -5,7 +5,7 @@ import { answer, type Block, type Chunk, replay, series } from "./replay.ts";
 const hidden: Block = { kind: "thinking", start: 100, end: 1200, chunks: [] };
 const visible: Block = { kind: "text", chunks: series(31, 3000, 100, 10) };
 // request-measurement: Timed reasoning evidence. Synthetic coding commentary, not provider transcripts.
-it("times dense reasoning or summaries, not a late summary or hidden block, and never counts TTFT twice", async () => {
+it("times dense unlabelled reasoning, not a late single chunk or hidden block, and never counts TTFT twice", async () => {
 	const r = await replay();
 	const sparse: Block = { kind: "thinking", chunks: [[2700, "Checking cache keys."]], end: 3000 };
 	const cases: [Block[], number][] = [
@@ -70,7 +70,7 @@ it("times dense reasoning or summaries, not a late summary or hidden block, and 
 });
 
 // request-measurement: leading streamed thought can support a small atomic tool call.
-it("uses the last thought delta, not block closure, for evidence and calibrates sparse summaries separately", async () => {
+it("uses the last thought delta, not block closure, for evidence and calibrates sparse unlabelled thought separately", async () => {
 	const r = await replay({ calibration: true });
 	const args = { command: "printf ok" };
 	const tool: Block = { kind: "tool", name: "bash", args, chunks: [[700, JSON.stringify(args)]] };
@@ -87,9 +87,9 @@ it("uses the last thought delta, not block closure, for evidence and calibrates 
 	expect(record).toMatchObject({ tps: 1140, generationMs: 600, burst: false });
 	expect(record?.activeTps).toBeUndefined();
 	expect(r.checkpoints[0]).toMatchObject({ liveTps: 210 });
-	const summary: Block = { kind: "thinking", start: 100, end: 6000, chunks: series(4, 1100, 1000, 20) };
+	const sparse: Block = { kind: "thinking", start: 100, end: 6000, chunks: series(4, 1100, 1000, 20) };
 	const measured = await r.one({
-		blocks: [summary],
+		blocks: [sparse],
 		output: 640,
 		reasoning: 640,
 		end: 6000,

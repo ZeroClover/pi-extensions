@@ -1,7 +1,11 @@
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { estimateTokenCount } from "tokenx";
-import type { CalibrationRatios, CalibrationSamples } from "./calibration.ts";
+import { type CalibrationRatios, type CalibrationSamples, EMPTY_RATIOS } from "./calibration.ts";
 import { Delivery, FALLBACK_TOKENS } from "./delivery.ts";
+import { GptStreams, prepare } from "./gpt.ts";
+import { Prefix } from "./prefix.ts";
+import type { Encoding } from "./route.ts";
+import { summaryEvent, supportsSummary } from "./summary.ts";
 import type { LiveSnapshot, ModelRef, RequestRecord, ThinkingKind } from "./telemetry.ts";
 
 const MIN_SETTLED_SPAN_MS = 1000;
@@ -76,6 +80,9 @@ class StreamEstimator {
 	}
 }
 
+function routeKey({ provider, model, api }: ModelRef & { api: string }) {
+	return JSON.stringify([provider, model, api]);
+}
 type StreamKind = "thinking" | "text" | "toolcall";
 type LiveFigures = Omit<LiveSnapshot, "average">;
 type EndResult = undefined | "errored" | { record: RequestRecord; calibration?: CalibrationSamples };
@@ -85,10 +92,24 @@ class ActiveRequest {
 	readonly startAt = performance.now();
 	provider: string;
 	model: string;
-	ratios: CalibrationRatios;
+	ratios: CalibrationRatios = EMPTY_RATIOS;
+	readonly visiblePrefix = new Prefix();
+	readonly thoughtPrefix = new Prefix();
+	readonly earlySummaries = new Set<string>();
+	route: string | undefined;
+	inferSummary = false;
+	get outFactor() {
+		return this.ratios[this.visiblePrefix.visible] ?? 1;
+	}
+	get thinkFactor() {
+		return this.ratios[this.thoughtPrefix.thinking] ?? 1;
+	}
 	readonly wallTime: number;
 	headersAt: number | undefined;
 	messageStarted = false;
+	gpt: GptStreams | undefined;
+	preload?: { encoding: Encoding; result: ReturnType<typeof prepare> };
+	general = true;
 	textEst: StreamEstimator | undefined;
 	thinkingEst: StreamEstimator | undefined;
 	toolcallEst: StreamEstimator | undefined;
@@ -104,10 +125,10 @@ class ActiveRequest {
 	rawThinking = 0;
 	deltaCount = 0;
 
-	constructor(provider: string, model: string, ratios: CalibrationRatios, wallTime: number) {
+	constructor(provider: string, model: string, display: boolean, wallTime: number) {
 		this.provider = provider;
 		this.model = model;
-		this.ratios = ratios;
+		this.inferSummary = display;
 		this.wallTime = wallTime;
 		this.selected = { provider, model };
 	}
@@ -130,7 +151,8 @@ class ActiveRequest {
 		return block;
 	}
 
-	estimate(stream: StreamKind, text: string): number {
+	estimate(stream: StreamKind, index: number, text: string): number {
+		if (this.gpt) return this.gpt.add(stream, index, text);
 		if (stream === "text") {
 			this.textEst ??= new StreamEstimator();
 			return this.textEst.add(text);
@@ -182,23 +204,46 @@ export class Measurement {
 		return dropped;
 	}
 
-	requestStart(provider: string, model: string, ratios: CalibrationRatios, wallTime: number): boolean {
+	requestStart(provider: string, model: string, display: boolean, wallTime: number): boolean {
 		if (!this.turnActive || this.turnClosed || this.request?.messageStarted) return false;
-		this.request = new ActiveRequest(provider, model, ratios, wallTime);
+		this.request = new ActiveRequest(provider, model, display, wallTime);
 		return true;
 	}
 
+	preload(encoding: Encoding) {
+		if (this.request) this.request.preload = { encoding, result: prepare(encoding) };
+	}
+	providerEvent(event: ModelRef & { api: string; data: unknown }) {
+		const request = this.request;
+		if (!request || request.delivery.summary || !summaryEvent(event.data)) return;
+		const key = routeKey(event);
+		if (!request.messageStarted) request.earlySummaries.add(key);
+		else if (request.route === key) request.delivery.summary = true;
+	}
 	responseHeaders(): void {
 		if (this.request && this.request.headersAt === undefined) this.request.headersAt = performance.now();
 	}
 
-	messageStart(provider: string, model: string, ratios: CalibrationRatios): void {
+	async messageStart(message: AssistantMessage, encoding: Encoding | undefined, ratios: CalibrationRatios) {
+		const { provider, model } = message;
 		const request = this.request;
 		if (!request) return;
 		request.messageStarted = true;
+		request.route = routeKey(message);
+		request.inferSummary &&= supportsSummary(model, message.api);
+		request.delivery.summary = request.earlySummaries.has(request.route);
+		request.earlySummaries.clear();
 		request.provider = provider;
 		request.model = model;
-		request.ratios = ratios;
+		request.ratios = encoding ? EMPTY_RATIOS : ratios;
+		if (!encoding) return;
+		request.general = false;
+		if (message.stopReason === "error" || message.stopReason === "aborted") return;
+		const create = await (request.preload?.encoding === encoding ? request.preload.result : prepare(encoding));
+		if (request !== this.request) return;
+		if (!create) return "unavailable";
+		request.gpt = new GptStreams(create);
+		return undefined;
 	}
 
 	/** Directly dispatches a Pi `AssistantMessageEvent` without intermediate allocations. */
@@ -209,24 +254,29 @@ export class Measurement {
 			case "thinking_start":
 				request.openBlock(performance.now(), true);
 				return;
+			case "text_end":
+			case "toolcall_end":
 			case "thinking_end":
+				request.gpt?.end(event.type.slice(0, -4), event.contentIndex);
+				if (event.type === "thinking_end") request.closeBlock(performance.now());
+				return;
 			case "text_start":
 			case "toolcall_start":
 				request.closeBlock(performance.now());
 				return;
 			case "thinking_delta":
-				if (event.delta) this.delta(request, "thinking", event.delta);
+				if (event.delta) this.delta(request, "thinking", event.contentIndex, event.delta);
 				return;
 			case "text_delta":
-				if (event.delta) this.delta(request, "text", event.delta);
+				if (event.delta) this.delta(request, "text", event.contentIndex, event.delta);
 				return;
 			case "toolcall_delta":
-				if (event.delta) this.delta(request, "toolcall", event.delta);
+				if (event.delta) this.delta(request, "toolcall", event.contentIndex, event.delta);
 				return;
 		}
 	}
 
-	private delta(request: ActiveRequest, stream: StreamKind, text: string): void {
+	private delta(request: ActiveRequest, stream: StreamKind, index: number, text: string): void {
 		const now = performance.now();
 		const isThinking = stream === "thinking";
 		if (isThinking) {
@@ -238,7 +288,12 @@ export class Measurement {
 		}
 		request.firstAt ??= isThinking && request.block?.byEvent ? request.block.startAt : now;
 
-		const increment = request.estimate(stream, text);
+		if (isThinking && request.inferSummary) request.delivery.summary = true;
+		if (request.general) {
+			if (isThinking) request.thoughtPrefix.add(text);
+			else request.visiblePrefix.add(text, stream === "toolcall" && request.firstOutputAt === undefined);
+		}
+		const increment = isThinking && request.delivery.summary ? 0 : request.estimate(stream, index, text);
 		const arrived = increment > 0 ? increment : 0;
 		request.deltaCount++;
 
@@ -254,14 +309,15 @@ export class Measurement {
 		const request = this.request;
 		if (!request) return undefined;
 		const now = performance.now();
-		const outFactor = request.ratios.output ?? 1;
-		const thinkFactor = request.ratios.thinking ?? 1;
+		const { outFactor, thinkFactor, delivery } = request;
 		const started = request.firstAt !== undefined || request.thinking !== "none";
 		const snapshot: LiveFigures = {
 			phase: started ? "streaming" : "waiting",
 			provider: request.provider,
 			model: request.model,
 			request: requestNumber,
+			rateScope: delivery.scope,
+			...(delivery.summary ? { reasoningSummary: true } : {}),
 			elapsedMs: now - request.startAt,
 			outputTokens: request.rawOutput * outFactor,
 			thinking: request.thinking,
@@ -270,16 +326,17 @@ export class Measurement {
 		if (request.thinking !== "none") {
 			snapshot.thinkingMs = request.thinkingMs + (request.block ? now - request.block.startAt : 0);
 		}
-		if (request.thinking === "streamed") snapshot.thinkingTokens = request.rawThinking * thinkFactor;
+		if (!delivery.summary && request.thinking === "streamed")
+			snapshot.thinkingTokens = request.rawThinking * thinkFactor;
 		if (request.block && !request.block.streamed) return snapshot;
-		const factor = request.thinking === "none" || request.delivery.inclusive ? outFactor : 1;
+		const factor = (request.thinking === "none" && !delivery.summary) || delivery.inclusive ? outFactor : 1;
 		const rate = request.delivery.live(
 			now,
 			factor,
 			thinkFactor,
 			request.phase === 1 && request.firstOutputAt === undefined,
 		);
-		if (rate !== undefined) snapshot.liveTps = rate;
+		if (rate) Object.assign(snapshot, rate);
 		return snapshot;
 	}
 
@@ -306,36 +363,42 @@ function settle(
 	const { usage } = message;
 	const elapsedMs = now - request.startAt;
 	const reportedOutput = positive(usage.output) ? usage.output : undefined;
-	const estimatedOutput = request.rawOutput * (request.ratios.output ?? 1);
-	const estimatedThinking = request.rawThinking * (request.ratios.thinking ?? 1);
+	const { delivery } = request;
+	const { summary } = delivery;
+	const estimatedOutput = request.rawOutput * request.outFactor;
+	const estimatedThinking = summary ? 0 : request.rawThinking * request.thinkFactor;
 	const outputTokens = reportedOutput ?? Math.round(estimatedOutput + estimatedThinking);
 	const reasoning = usage.reasoning === undefined ? undefined : Math.min(count(usage.reasoning), outputTokens);
 	const breakdown = reasoning !== undefined && reasoning > 0 ? reasoning : undefined;
 	const phaseObserved = request.thinking !== "none";
 
 	let thinkingTokens = breakdown;
-	if (thinkingTokens === undefined && request.thinking === "streamed") {
+	if (!summary && thinkingTokens === undefined && request.thinking === "streamed") {
 		thinkingTokens = Math.min(Math.round(estimatedThinking), outputTokens);
 	}
-	const visibleOutput = Math.max(0, outputTokens - (thinkingTokens ?? 0));
+	const visibleOutput =
+		summary && breakdown === undefined ? request.rawOutput : Math.max(0, outputTokens - (thinkingTokens ?? 0));
 	const visibleTokens =
 		breakdown !== undefined
 			? outputTokens - breakdown
-			: phaseObserved
+			: phaseObserved || summary
 				? request.rawOutput
 				: (reportedOutput ?? estimatedOutput);
-	const { delivery } = request;
 	const { generationMs, generatedTokens, tps, activeTps, burstReason } = delivery.settle(
 		outputTokens,
 		visibleTokens,
 		breakdown,
-		reportedOutput === undefined ? (request.ratios.output ?? 1) : 1,
+		reportedOutput === undefined ? request.outFactor : 1,
 		outcome === "settled",
 	);
 	const outputTps =
 		!burstReason && delivery.outputMs >= MIN_SETTLED_SPAN_MS ? (visibleOutput * 1000) / delivery.outputMs : undefined;
 	const thinkingTps =
-		!burstReason && thinkingTokens !== undefined && phaseObserved && request.thinkingMs >= MIN_SETTLED_SPAN_MS
+		!summary &&
+		!burstReason &&
+		thinkingTokens !== undefined &&
+		phaseObserved &&
+		request.thinkingMs >= MIN_SETTLED_SPAN_MS
 			? (thinkingTokens * 1000) / request.thinkingMs
 			: undefined;
 	const endToEndTps = elapsedMs > 0 ? (outputTokens * 1000) / elapsedMs : 0;
@@ -345,6 +408,8 @@ function settle(
 	const record: RequestRecord = {
 		timestamp: request.wallTime,
 		rateBasis: "sustained",
+		rateScope: delivery.scope,
+		...(summary ? { reasoningSummary: true } : {}),
 		provider: message.provider,
 		model: message.model,
 		outcome,
@@ -392,20 +457,21 @@ function settle(
 	}
 
 	if (
+		!request.general ||
 		outcome !== "settled" ||
 		burstReason !== undefined ||
 		reportedOutput === undefined ||
-		(request.hadHidden && breakdown === undefined)
+		((request.hadHidden || summary) && breakdown === undefined)
 	)
 		return { record };
-	const calibration: CalibrationSamples = {
-		output:
+	const calibration: CalibrationSamples = {};
+	if (request.firstOutputAt !== undefined)
+		calibration[request.visiblePrefix.visible] =
 			breakdown !== undefined
 				? { reported: reportedOutput - breakdown, estimated: request.rawOutput }
-				: { reported: reportedOutput, estimated: request.rawOutput + request.rawThinking },
-	};
-	if (breakdown !== undefined && request.thinking === "streamed") {
-		calibration.thinking = { reported: breakdown, estimated: request.rawThinking };
+				: { reported: reportedOutput, estimated: request.rawOutput + request.rawThinking };
+	if (!summary && breakdown !== undefined && request.thinking === "streamed") {
+		calibration[request.thoughtPrefix.thinking] = { reported: breakdown, estimated: request.rawThinking };
 	}
 	return { record, calibration };
 }

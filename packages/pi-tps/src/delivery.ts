@@ -27,6 +27,7 @@ interface Batch {
 	thinking: boolean;
 	start: number;
 	from: number;
+	visibleFrom: number;
 	to: number;
 	tokens: number;
 	opening: boolean;
@@ -51,8 +52,12 @@ export class Delivery {
 	stallMs = 0;
 	outputMs = 0;
 
+	summary = false;
+	get scope() {
+		return this.inclusive ? ("inclusive" as const) : ("visible" as const);
+	}
 	get inclusive(): boolean {
-		return this.leading.qualifies(this.lastThought - this.firstThought, this.leading.tokens, true);
+		return !this.summary && this.leading.qualifies(this.lastThought - this.firstThought, this.leading.tokens, true);
 	}
 
 	add(now: number, tokens: number, phase: number, thinking: boolean, origin: number): void {
@@ -78,8 +83,18 @@ export class Delivery {
 		}
 		if (!merge) {
 			if (prev && !prev.thinking) this.active.add(prev);
-			const from = !thinking && !this.inclusive ? this.lastVisible : (prev?.to ?? origin);
-			const batch = { phase, thinking, start: now, from, to: now, tokens, opening: !same, recovery };
+			const from = prev?.to ?? origin;
+			const batch = {
+				phase,
+				thinking,
+				start: now,
+				from,
+				visibleFrom: this.lastVisible,
+				to: now,
+				tokens,
+				opening: !same,
+				recovery,
+			};
 			this.tail = batch;
 			this.intervals.push(batch);
 			if (!thinking) {
@@ -130,25 +145,27 @@ export class Delivery {
 		return { generationMs, generatedTokens, tps, burstReason };
 	}
 
-	live(now: number, outFactor: number, thinkFactor: number, leadingOpen: boolean): number | undefined {
+	live(now: number, outFactor: number, thinkFactor: number, leadingOpen: boolean) {
 		// Match the positive increments used by the window; estimator corrections only revise totals.
 		const thinkingTokens = this.arrivedThinking * thinkFactor;
 		const visibleTokens = this.visible.tokens * outFactor;
-		const { tps } = this.sample(visibleTokens + thinkingTokens, visibleTokens, true);
+		const { tps, generatedTokens } = this.sample(visibleTokens + thinkingTokens, visibleTokens, true);
 		if (tps === undefined) return undefined;
-		if (leadingOpen) return (thinkingTokens * 1000) / (now - this.firstThought);
 		const inclusive = this.inclusive;
-		const start = Math.max(now - WINDOW_MS, inclusive ? this.firstThought : (this.firstVisible?.to ?? now));
+		const origin = inclusive ? this.firstThought : (this.firstVisible?.to ?? now);
+		const cumulativeTps = (generatedTokens * 1000) / (now - origin);
+		if (leadingOpen || now - origin < WINDOW_MS) return { liveTps: cumulativeTps, cumulativeTps };
+		const start = now - WINDOW_MS;
 		let tokens = 0;
 		for (let i = this.head; i < this.intervals.length; i++) {
 			const batch = this.intervals[i];
-			if (!batch || (batch.to <= start && batch.from < batch.to)) continue;
+			if (!batch || batch.to <= start) continue;
 			if (!inclusive && (batch.thinking || batch === this.firstVisible)) continue;
-			if (batch.to <= now - WINDOW_MS) continue;
-			const share = batch.from >= start ? 1 : (batch.to - start) / (batch.to - batch.from);
+			const from = inclusive ? batch.from : batch.visibleFrom;
+			const share = from >= start ? 1 : (batch.to - start) / (batch.to - from);
 			tokens += share * batch.tokens * (batch.thinking ? thinkFactor : outFactor);
 		}
-		return (tokens * 1000) / (now - start);
+		return { liveTps: (tokens * 1000) / WINDOW_MS, cumulativeTps };
 	}
 
 	settle(
