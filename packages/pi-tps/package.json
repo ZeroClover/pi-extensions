@@ -1,6 +1,6 @@
 {
 	"name": "@zeroclover/pi-tps",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "Footer showing live and typical delivery speed, time to first token and session totals; telemetry includes averages, coverage and percentiles",
 	"license": "AGPL-3.0-only",
 	"repository": {
