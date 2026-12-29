@@ -21,8 +21,13 @@ export interface ModelRef {
 	model: string;
 }
 
+interface RateContext {
+	rateScope?: "visible" | "inclusive";
+	reasoningSummary?: true;
+}
+
 /** One measured request. Durations are milliseconds on a monotonic clock, rates are tokens per second. */
-export interface RequestRecord {
+export interface RequestRecord extends RateContext {
 	timestamp: number;
 	provider: string;
 	model: string;
@@ -88,7 +93,7 @@ export interface ModelSummary {
 	stats?: { settled: number; rated: number; coverage?: number; tps?: Percentiles; ttftMs?: Percentiles };
 }
 /** Figures of the request in flight. */
-export interface LiveSnapshot extends ModelSummary {
+export interface LiveSnapshot extends ModelSummary, RateContext {
 	phase: "waiting" | "streaming";
 	provider: string;
 	model: string;
@@ -96,6 +101,7 @@ export interface LiveSnapshot extends ModelSummary {
 	elapsedMs: number;
 	ttftMs?: number;
 	liveTps?: number;
+	cumulativeTps?: number;
 	outputTokens: number;
 	thinkingTokens?: number;
 	thinkingMs?: number;
@@ -238,6 +244,8 @@ function parseRequestRecord(data: unknown): RequestRecord | undefined {
 		}
 	}
 	if (rateBasis === "sustained") record.rateBasis = rateBasis;
+	if (data["rateScope"] === "visible" || data["rateScope"] === "inclusive") record.rateScope = data["rateScope"];
+	if (data["reasoningSummary"] === true) record.reasoningSummary = true;
 	if (burstReason === "few-batches" || burstReason === "rate") {
 		record.burstReason = burstReason;
 	}

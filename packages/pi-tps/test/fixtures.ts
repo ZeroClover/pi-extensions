@@ -66,6 +66,7 @@ export function persistedRuns(pi: Pi): unknown[] {
 export async function newestOutputRatio(
 	agentDir: string,
 	key: string,
+	slot = "prose",
 ): Promise<{ ratio: number; samples: number } | undefined> {
 	const dir = join(agentDir, "pi-tps-calibration");
 	const newest = (await readdir(dir))
@@ -78,8 +79,8 @@ export async function newestOutputRatio(
 	const { models } = file;
 	if (typeof models !== "object" || models === null) return undefined;
 	const entry: unknown = Object.entries(models).find(([name]) => name === key)?.[1];
-	if (typeof entry !== "object" || entry === null || !("output" in entry)) return undefined;
-	const { output } = entry;
+	if (typeof entry !== "object" || entry === null) return undefined;
+	const output: unknown = Object.entries(entry).find(([name]) => name === slot)?.[1];
 	if (typeof output !== "object" || output === null || !("ratio" in output) || !("samples" in output)) return undefined;
 	const { ratio, samples } = output;
 	return typeof ratio === "number" && typeof samples === "number" ? { ratio, samples } : undefined;

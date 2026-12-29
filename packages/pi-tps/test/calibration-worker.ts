@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { reply, startPi, tokens } from "../../../tools/e2e/src/index.ts";
+import { reply, startPi, text, tokens } from "../../../tools/e2e/src/index.ts";
 
 const [agentDir, countText, barrierDir, workerId] = process.argv.slice(2);
 if (agentDir === undefined || countText === undefined || barrierDir === undefined || workerId === undefined) {
@@ -19,7 +19,9 @@ try {
 	}
 	for (let i = 0; i < Number(countText); i++) {
 		// 60 streamed tokens, reported as 120: a calibrating sample with a ratio of 2.
-		pi.provider.respond(reply(tokens(60, { tokensPerSecond: 600 }), { usage: { output: 120 } }));
+		pi.provider.respond(
+			reply([text(i % 2 ? "===" : " "), tokens(60, { tokensPerSecond: 600 })], { usage: { output: 120 } }),
+		);
 		await pi.prompt(`request ${i}`);
 	}
 } finally {

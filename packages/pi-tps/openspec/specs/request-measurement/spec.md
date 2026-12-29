@@ -116,7 +116,7 @@ Thinking SHALL be measured as phases delimited by the provider's events: a phase
 - **THEN** thinking time, thinking tokens and thinking TPS are absent (not zero) and the thinking is `none`
 
 ### Requirement: Live output TPS over a sliding window
-Live TPS SHALL use timed estimates over elapsed time since the selected origin within the trailing 5 s, silence included. Clip crossing intervals proportionally; do not trim startup or recovery. Apply evidence and burst guards to cumulative positive arrival estimates over the observed span to date, before window clipping. Do not use ticker age or negative estimator corrections to pass the guard. During qualifying leading thinking use cumulative calibrated thinking tokens over thinking time. Hide live TPS in open hidden phases. In later streamed phases keep the selected basis; visible-only speed counts silence, not thought tokens.
+Live TPS SHALL cover the last 5 s since origin, silence included. Prorate crossing intervals; keep startup and recovery. Before clipping, guard bursts and evidence on cumulative positive arrivals over observed time, never ticker age or negative corrections. Use cumulative calibrated tokens over elapsed thought time during qualifying leading thought. Hide rates during open hidden phases. Later thought keeps the basis; visible-only rates include its time but not its tokens.
 
 #### Scenario: Extreme rate followed by silence and recovery
 - **WHEN** five batches of 300 estimated visible tokens arrive 25 ms apart, then no token arrives for another 100 ms
@@ -164,7 +164,7 @@ Live TPS SHALL use timed estimates over elapsed time since the selected origin w
 - **THEN** rate uses the whole window including the pause and resumes counting immediately, with no recovery exclusion
 
 #### Scenario: Thinking phase
-- **WHEN** a thinking phase of a model with thinking ratio 8 opens at 0 s and streams summary chunks of 20 estimated tokens at 1, 2, 3 and 4 s
+- **WHEN** a thinking phase of a model with thinking ratio 8 opens at 0 s and streams unlabelled summary chunks of 20 estimated tokens at 1, 2, 3 and 4 s
 - **THEN** live TPS is unavailable before the first timed chunk and 160 tokens per second at 4 s
 
 #### Scenario: Silence between summary chunks
@@ -203,7 +203,7 @@ A gap of at least 500 ms between consecutive same-phase visible deltas SHALL cou
 - **THEN** only the latter records a stall; sustained time increases by 20 ms and sustained TPS does not jump up
 
 ### Requirement: Settlement from provider usage
-At message end sustained `tps` SHALL equal `generatedTokens` divided by `generationMs` in seconds for eligible non-bursts. Use positive finite usage output, otherwise calibrated estimates and `estimated: true`. Cap positive reasoning at output, else estimate streamed thinking. Count from the selected origin through the last eligible delta including stalls and phase transitions, not trailing usage delay. Use the matching token basis below.
+At message end sustained `tps` SHALL equal `generatedTokens` divided by `generationMs` in seconds for eligible non-bursts. Use positive finite usage output, otherwise calibrated estimates and `estimated: true`. Cap positive reasoning at output, else estimate streamed thinking except for confirmed summaries. Count from the selected origin through the last eligible delta including stalls and phase transitions, not trailing usage delay. Use the matching token basis below.
 
 #### Scenario: Provider reports reasoning tokens
 - **WHEN** a streamed thinking phase begins at TTFT and lasts 5 s, followed immediately by 10 s of continuous output, usage output 1200 and reasoning 400
@@ -305,7 +305,7 @@ Without timed reasoning, settled responses ≥50 visible tokens SHALL be `few-ba
 - **THEN** the request is not marked burst, because the threshold uses the output stream's 20 tokens rather than the residual 124
 
 #### Scenario: Chunked summary then a tool call
-- **WHEN** summary chunks of 20 estimated tokens arrive at 2 s, 6 s and 11 s and a 20-token tool call at 12 s, with usage output 1500 and reasoning 1480
+- **WHEN** unlabelled summary chunks of 20 estimated tokens arrive at 2 s, 6 s and 11 s and a 20-token tool call at 12 s, with usage output 1500 and reasoning 1480
 - **THEN** the request is not burst, timed from the first observed thinking boundary at 2 s to the tool delta at 12 s, and updates both the TPS average and thinking ratio
 
 #### Scenario: Summary delivered in one piece
@@ -467,7 +467,7 @@ A settled non-burst without sustained TPS and with ≥50 visible tokens by the b
 - **THEN** it is not a burst, has no sustained or active speed and has fallback throughput about 166.67 tok/s
 
 ### Requirement: Timed reasoning evidence
-Inclusive timing SHALL require that the very first thinking block precedes visible content and itself streams. A prior hidden block disqualifies inclusive timing. Measure from that block’s TTFT boundary through its last thinking delta. Require separated timing over half or more of that span and either ≥1 s span or ≥50 ms with five thinking batches, four separated gaps and 32 positive raw estimated tokens. Otherwise use visible-only delivery. Never qualify from block closure or tool delays.
+Inclusive timing SHALL require that the first thinking block precedes visible content and itself streams. A prior hidden block or confirmed summary disqualifies it. Measure from that block’s TTFT boundary through its last thinking delta. Require separated timing over half or more of that span and either ≥1 s span or ≥50 ms with five thinking batches, four separated gaps and 32 positive raw estimated tokens. Otherwise use visible-only delivery. Never qualify from block closure or tool delays.
 
 #### Scenario: Long queued reasoning
 - **WHEN** 7,001 one-token thinking deltas drain 0.15 ms apart beginning at the start event before a simultaneous final 20-token tool call
@@ -478,11 +478,11 @@ Inclusive timing SHALL require that the very first thinking block precedes visib
 - **THEN** only visible delivery is eligible for evaluation, the atomic tool yields no sustained rate, and all 2,060 tokens enter the end-to-end numerator
 
 #### Scenario: Late summary with no timed reasoning
-- **WHEN** an entire summary appears with its start at 10 s followed by ten visible batches of ten tokens every 10 ms at +10 through +100 ms, usage output 900 and reasoning 800
+- **WHEN** an entire unlabelled summary appears with its start at 10 s followed by ten visible batches of ten tokens every 10 ms at +10 through +100 ms, usage output 900 and reasoning 800
 - **THEN** TTFT remains 10 s, sustained TPS is 90 / 0.09 = 1,000 rather than 9,000 and end-to-end includes all 900
 
 #### Scenario: Earlier observed start
-- **WHEN** the same summary arrives at 10 s after its start at 8 s
+- **WHEN** the same unlabelled summary arrives at 10 s after its start at 8 s
 - **THEN** the 2 s observed reasoning interval qualifies and sustained TPS is 900 / 2.1
 
 #### Scenario: Fast reasoning then an atomic tool call
@@ -519,7 +519,7 @@ Deltas in the same phase SHALL share a batch only while less than 1 ms from its 
 Inclusive timing SHALL use all output over TTFT to final content. Otherwise measure from the end of the first visible batch through the last visible delta and visible usage scaled by the positive visible estimate share after the first visible batch, zero tokens and span without visible estimates. With observed thinking, no inclusive timing and no positive breakdown, use raw visible estimates for speed. Live uses corresponding estimates and exclusions.
 
 #### Scenario: A sparse summary and a tool
-- **WHEN** thinking opens at 2 s, a summary arrives at 3.5 s and tool arguments finish at 4 s in 20 batches spanning 300 ms, and usage including reasoning is 1,000
+- **WHEN** thinking opens at 2 s, an unlabelled summary arrives at 3.5 s and tool arguments finish at 4 s in 20 batches spanning 300 ms, and usage including reasoning is 1,000
 - **THEN** the sustained rate is 500 tok/s; neither the initial 2 s nor later tool execution is timed
 
 #### Scenario: No exposed reasoning boundary
@@ -554,3 +554,37 @@ Visible-only `activeTps` SHALL divide the visible token basis scaled to retained
 #### Scenario: Enough retained time
 - **WHEN** 10 tokens arrive every 100 ms from 0 through 1.3 s without stalls
 - **THEN** 1 s remains after filtering and both rates are 100 tok/s
+
+### Requirement: Confirmed summaries are not timed reasoning
+Explicit provider summary evidence or the corroborated Claude display inference below SHALL select visible-only timing from detection through settlement, including active and burst checks. Preserve thinking phases, TTFT and reported billing. Exclude summary estimates from counts, rates and training, omit thinking TPS, and never infer summary status from chunk size, timing or model name alone. Absent positive reasoning usage, omit the summary thinking count and do not train either ratio.
+
+#### Scenario: Recognizable summary evidence
+- **WHEN** the active request supplies a Responses reasoning summary text delta, summary part addition or closure, or first-choice Chat Completions reasoning_details containing a reasoning.summary entry with a nonempty string summary
+- **THEN** mark it confirmed, unlike a reasoning text delta, encrypted data, an empty reasoning item or malformed detail
+
+#### Scenario: Explicit summarized thinking mode
+- **WHEN** the active Anthropic Messages attempt serves a recognized Claude 4 or 5 model, requests enabled or adaptive thinking with display summarized and produces a nonempty thinking delta
+- **THEN** mark it as summary on that delta, not for the request setting alone, hidden thinking, an unrelated attempt, a disabled mode, Claude 3.7, opaque aliases or non-Claude models on the same protocol; the display-based classification is an inference, not server confirmation
+
+#### Scenario: Long pause before a summary
+- **WHEN** thought starts at 8 s, a confirmed summary arrives at 10 s, then ten equal visible batches arrive 10 ms apart, usage output 900 including 800 reasoning
+- **THEN** count 90 timed visible tokens over 90 ms, report 1,000 TPS and keep 900 output and 800 reasoning; summary-only time produces no live speed
+
+#### Scenario: Summary followed by no breakdown
+- **WHEN** a confirmed summary precedes visible content and reported output has no positive reasoning breakdown
+- **THEN** use raw visible estimates for speed (including outputTps), preserve reported output and do not turn summary length into billed reasoning; with no output usage estimate only visible output
+
+#### Scenario: Late evidence and reset
+- **WHEN** an explicit summary signal follows earlier reasoning or visible content, then a new request streams ordinary reasoning
+- **THEN** subsequent snapshots and settlement of the first use only visible timing even across the transition; the next request does not inherit summary status
+
+### Requirement: Cumulative rate during delivery
+Whenever live TPS is available the system SHALL also compute cumulative TPS using the same timed positive estimates, current factors, first-batch exclusion and eligibility before clipping to 5 seconds. Divide by the full time from the selected origin to the snapshot, including current silence. During qualifying leading reasoning both rates coincide. Neither live estimate SHALL replace the settled rate or enter averages.
+
+#### Scenario: Silence after a burst of regular delivery
+- **WHEN** 200 estimated tokens after the opening batch arrive uniformly in 2 s and the next 6 s are silent before message end
+- **THEN** at 8 s rolling speed is zero and cumulative speed is 25 TPS; settlement with matching usage and no further content is 100 TPS
+
+#### Scenario: Missing evidence
+- **WHEN** only the first visible batch has arrived or hidden thinking is open
+- **THEN** neither rate is available

@@ -6,7 +6,8 @@ import { errorMessage, finite, hasErrorCode, isRecord } from "./telemetry.ts";
 export const CALIBRATION_DIR_NAME = "pi-tps-calibration";
 export const EMPTY_RATIOS: CalibrationRatios = {};
 
-type CalibrationKind = "output" | "thinking";
+const kinds = ["prose", "cjk", "code", "thinkingProse", "thinkingCjk", "thinkingCode"] as const;
+type CalibrationKind = (typeof kinds)[number];
 
 const CALIBRATION_ALPHA = 0.3;
 const CALIBRATION_MIN_RATIO = 0.25;
@@ -14,7 +15,7 @@ const CALIBRATION_MAX_OUTPUT_RATIO = 4;
 const CALIBRATION_MAX_THINKING_RATIO = 100;
 const CALIBRATION_MIN_ESTIMATE = 50;
 
-const FILE_VERSION = 2;
+const FILE_VERSION = 3;
 const VERSION_NAME = /^(\d{10})\.json$/;
 const KEPT_VERSIONS = 3;
 const PUBLISH_ATTEMPTS = 5;
@@ -28,22 +29,14 @@ interface RatioEntry {
 	samples: number;
 	updatedAt: number;
 }
-interface CalibrationEntry {
-	output?: RatioEntry;
-	thinking?: RatioEntry;
-}
-export interface CalibrationRatios {
-	output?: number | undefined;
-	thinking?: number | undefined;
-}
+type Slots<T> = Partial<Record<CalibrationKind, T>>;
+type CalibrationEntry = Slots<RatioEntry>;
+export type CalibrationRatios = Slots<number>;
 export interface CalibrationSample {
 	reported: number;
 	estimated: number;
 }
-export interface CalibrationSamples {
-	output?: CalibrationSample;
-	thinking?: CalibrationSample;
-}
+export type CalibrationSamples = Slots<CalibrationSample>;
 interface WriterRecord {
 	seq: number;
 	at: number;
@@ -64,7 +57,7 @@ interface Snapshot {
 
 const clampRatio = (kind: CalibrationKind, ratio: number): number =>
 	Math.min(
-		kind === "output" ? CALIBRATION_MAX_OUTPUT_RATIO : CALIBRATION_MAX_THINKING_RATIO,
+		kind.startsWith("thinking") ? CALIBRATION_MAX_THINKING_RATIO : CALIBRATION_MAX_OUTPUT_RATIO,
 		Math.max(CALIBRATION_MIN_RATIO, ratio),
 	);
 
@@ -95,7 +88,7 @@ function nextEntry(
 function parseEntry(value: unknown): CalibrationEntry | undefined {
 	if (!isRecord(value)) return undefined;
 	const entry: CalibrationEntry = {};
-	for (const kind of ["output", "thinking"] as const) {
+	for (const kind of kinds) {
 		const raw = value[kind];
 		if (raw === undefined) continue;
 		if (!isRecord(raw)) return undefined;
@@ -111,7 +104,7 @@ function parseEntry(value: unknown): CalibrationEntry | undefined {
 		}
 		entry[kind] = { ratio: clampRatio(kind, ratio), samples, updatedAt };
 	}
-	return entry.output || entry.thinking ? entry : undefined;
+	return Object.keys(entry).length ? entry : undefined;
 }
 
 function parseCalibration(
@@ -200,7 +193,13 @@ export class CalibrationStore {
 
 	ratios(provider: string, model: string): CalibrationRatios {
 		const entry = this.models.get(`${provider}/${model}`);
-		return entry ? { output: entry.output?.ratio, thinking: entry.thinking?.ratio } : EMPTY_RATIOS;
+		if (!entry) return EMPTY_RATIOS;
+		const ratios: CalibrationRatios = {};
+		for (const kind of kinds) {
+			const slot = entry[kind];
+			if (slot) ratios[kind] = slot.ratio;
+		}
+		return ratios;
 	}
 
 	record(
@@ -222,8 +221,7 @@ export class CalibrationStore {
 			add(primaryKey);
 			if (secondaryKey !== undefined) add(secondaryKey);
 		};
-		enqueue("output", samples.output);
-		enqueue("thinking", samples.thinking);
+		for (const kind of kinds) enqueue(kind, samples[kind]);
 		return this.pending.length === queued ? undefined : this.flush();
 	}
 

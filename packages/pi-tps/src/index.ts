@@ -5,6 +5,8 @@ import { CONFIG_FILE_NAME, loadConfig, type MetricConfig, resolveMetrics, type T
 import { BranchHistory, RunTracker } from "./history.ts";
 import { Measurement } from "./measurement.ts";
 import { renderSnapshot } from "./render.ts";
+import { encodingFor } from "./route.ts";
+import { summarized } from "./summary.ts";
 import {
 	type ModelRef,
 	REQUEST_CHANNEL,
@@ -31,6 +33,7 @@ interface Runtime {
 	timer: ReturnType<typeof setInterval> | undefined;
 	frame: number;
 	tickUi: ExtensionUIContext | undefined;
+	warned?: boolean;
 	statusWritten: boolean;
 	lastStatus: string | undefined;
 	unsubscribeRequest: () => void;
@@ -182,32 +185,47 @@ export default function (pi: ExtensionAPI): void {
 		if (runtime?.meter.reset()) publish(runtime, ctx.ui);
 	});
 
-	pi.on("before_provider_request", (_event, ctx) => {
+	pi.on("before_provider_request", (event, ctx) => {
 		const rt = runtime;
 		if (!rt) return;
 		const model = rt.activeModel ?? (ctx.model ? modelRef(ctx.model) : undefined);
 		const provider = model?.provider ?? "unknown";
 		const id = model?.model ?? "unknown";
-		const ratios = rt.calibration?.ratios(provider, id) ?? EMPTY_RATIOS;
-		if (!rt.meter.requestStart(provider, id, ratios, Date.now())) return;
+		if (!rt.meter.requestStart(provider, id, summarized(event.payload), Date.now())) return;
+		const selected = ctx.model;
+		if (selected && selected.api !== "pi-virtual" && selected.provider === provider && selected.id === id) {
+			const encoding = encodingFor(provider, id, selected.api, selected.baseUrl);
+			if (encoding) rt.meter.preload(encoding);
+		}
 		rt.liveMetrics = resolveMetrics(rt.config, provider, id);
 		publish(rt, ctx.ui);
 	});
 
+	pi.on("provider_stream_event", (event) => {
+		runtime?.meter.providerEvent(event);
+	});
 	pi.on("after_provider_response", (event) => {
 		if (event.status === 101 || (event.status >= 200 && event.status < 300)) runtime?.meter.responseHeaders();
 	});
 
-	pi.on("message_start", (event) => {
+	pi.on("message_start", async (event, ctx) => {
 		const rt = runtime;
 		const { message } = event;
 		if (!rt || message.role !== "assistant" || !rt.meter.active) return;
-		rt.meter.messageStart(
-			message.provider,
-			message.model,
-			rt.calibration?.ratios(message.provider, message.model) ?? EMPTY_RATIOS,
+		const { provider, model, api } = message;
+		const registered = ctx.modelRegistry.find(provider, model);
+		const physical = registered ?? (ctx.model?.id === model && ctx.model.provider === provider ? ctx.model : undefined);
+		const encoding = encodingFor(provider, model, api, physical?.baseUrl);
+		rt.liveMetrics = resolveMetrics(rt.config, provider, model);
+		const failure = await rt.meter.messageStart(
+			message,
+			encoding,
+			encoding ? EMPTY_RATIOS : (rt.calibration?.ratios(provider, model) ?? EMPTY_RATIOS),
 		);
-		rt.liveMetrics = resolveMetrics(rt.config, message.provider, message.model);
+		if (failure && runtime === rt && !rt.warned) {
+			rt.warned = true;
+			ctx.ui.notify("pi-tps: GPT tokenizer unavailable; using uncalibrated estimates.", "warning");
+		}
 	});
 
 	pi.on("message_update", (event) => {
